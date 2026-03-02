@@ -1019,3 +1019,106 @@ skills:
 #   - Quick skills (no external deps): ~5-10 min each
 #   - Complex skills (external setup): ~30-60 min each
 #   - Full suite: ~4-6 hours
+
+  # ============================================================================
+  # XAMARIN.FORMS MIGRATION
+  # ============================================================================
+  xamarin-forms-migration:
+    prompt: "Migrate my Xamarin.Forms app to .NET MAUI"
+    alternate_prompts:
+      - "Upgrade my Xamarin.Forms project to MAUI"
+      - "Convert Xamarin.Forms namespaces to MAUI"
+      - "Replace my custom renderers with MAUI handlers"
+      - "Fix layout issues after migrating from Xamarin.Forms"
+      - "How do I replace AndExpand in MAUI?"
+    trigger_check: |
+      Copilot mentions namespace changes (Xamarin.Forms → Microsoft.Maui.Controls),
+      layout behavior differences, renderer-to-handler migration, or single-project structure
+    build_check: |
+      - No references to Xamarin.Forms namespaces remain
+      - XAML uses xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+      - Grid has explicit ColumnDefinitions/RowDefinitions
+      - No *AndExpand layout options remain
+      - No ExportRenderer attributes remain
+    runtime_check: |
+      1. Build and deploy to iOS simulator and Android emulator
+      2. Verify layouts render correctly (check spacing, padding, sizing)
+      3. Verify custom controls work (handlers replacing renderers)
+      4. Test navigation and shell routing
+      5. Verify data persistence (Preferences, SecureStorage)
+    success_criteria:
+      - App builds with no Xamarin.Forms references
+      - Layouts match original app visually (accounting for MAUI defaults)
+      - Custom controls render and function correctly
+      - No Microsoft.Maui.Controls.Compatibility package referenced
+    external_deps: none
+    notes: |
+      Test on physical Android devices — OEM rendering differences are common.
+      Verify layout spacing explicitly since MAUI defaults to 0.
+
+  # ============================================================================
+  # XAMARIN.ANDROID MIGRATION
+  # ============================================================================
+  xamarin-android-migration:
+    prompt: "Migrate my Xamarin.Android app to .NET for Android"
+    alternate_prompts:
+      - "Convert my Xamarin.Android project to SDK-style"
+      - "Update AndroidSupportedAbis to RuntimeIdentifiers"
+      - "Migrate my Android binding library to .NET"
+      - "How do I use Xamarin.Essentials in .NET for Android?"
+    trigger_check: |
+      Copilot mentions SDK-style project conversion, net8.0-android TFM,
+      RuntimeIdentifiers replacing AndroidSupportedAbis, or SupportedOSPlatformVersion
+    build_check: |
+      - Project file uses SDK-style format with net8.0-android (or later) TFM
+      - No AndroidSupportedAbis property (replaced by RuntimeIdentifiers)
+      - No <uses-sdk> in AndroidManifest.xml
+      - Resource.designer.cs deleted and regenerated
+    runtime_check: |
+      1. Build and deploy to Android emulator
+      2. Verify app launches and all Activities work
+      3. Test Essentials features (if migrated) — permissions, sensors, etc.
+      4. Deploy to physical device to verify OEM-specific behavior
+    success_criteria:
+      - App builds as SDK-style .NET for Android project
+      - All existing functionality preserved
+      - Essentials work via Microsoft.Maui.ApplicationModel namespace
+    external_deps: none
+    notes: |
+      Android migration is significantly harder than iOS.
+      Always test on physical devices from multiple manufacturers.
+
+  # ============================================================================
+  # XAMARIN.iOS MIGRATION
+  # ============================================================================
+  xamarin-ios-migration:
+    prompt: "Migrate my Xamarin.iOS app to .NET for iOS"
+    alternate_prompts:
+      - "Convert my Xamarin.iOS project to SDK-style"
+      - "Update MtouchArch to RuntimeIdentifier"
+      - "Migrate my iOS binding library to .NET"
+      - "How do I use Xamarin.Essentials in .NET for iOS?"
+      - "Migrate Xamarin.Mac to .NET for macOS"
+    trigger_check: |
+      Copilot mentions SDK-style project conversion, net8.0-ios TFM,
+      RuntimeIdentifier replacing MtouchArch, or SupportedOSPlatformVersion
+      replacing MinimumOSVersion in Info.plist
+    build_check: |
+      - Project file uses SDK-style format with net8.0-ios (or later) TFM
+      - No MtouchArch property (replaced by RuntimeIdentifier)
+      - MinimumOSVersion moved from Info.plist to SupportedOSPlatformVersion in csproj
+      - CodeSigningKey renamed to CodesignKey (if applicable)
+    runtime_check: |
+      1. Build and deploy to iOS simulator
+      2. Verify app launches and all ViewControllers work
+      3. Test Essentials features (if migrated)
+      4. Deploy to physical device to verify code signing
+    success_criteria:
+      - App builds as SDK-style .NET for iOS project
+      - All existing functionality preserved
+      - Code signing and provisioning work correctly
+      - Essentials work via Microsoft.Maui.ApplicationModel namespace
+    external_deps: Apple Developer account for physical device deployment
+    notes: |
+      iOS migration is generally smoother than Android.
+      Verify entitlements file path is correct after project restructuring.
