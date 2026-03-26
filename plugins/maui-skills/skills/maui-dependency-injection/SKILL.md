@@ -14,124 +14,125 @@ description: >
 
 # Dependency Injection in .NET MAUI
 
-## Service Registration in MauiProgram.cs
-Register services on `builder.Services` inside `CreateMauiApp()`:
+## Lifetime Decision Framework
+
+| Question | Answer → Lifetime |
+|---|---|
+| Does it hold shared state or is expensive to create? | `AddSingleton` |
+| Is it stateless, lightweight, or per-request? | `AddTransient` |
+| Do you manage `IServiceScope` yourself? | `AddScoped` |
+
+> ⚠️ **Avoid `AddScoped`** in MAUI — there is no built-in scope per page.
+> Using it without manually creating `IServiceScope` gives you singleton
+> behaviour silently, which is confusing and error-prone.
+
+### Singleton traps
 
 ```csharp
-public static MauiApp CreateMauiApp()
-{
-    var builder = MauiApp.CreateBuilder();
-    builder.UseMauiApp<App>();
+// ❌ ViewModel registered as Singleton — stale data across navigations
+builder.Services.AddSingleton<DetailViewModel>();
 
-    // Services
-    builder.Services.AddSingleton<IDataService, DataService>();
-    builder.Services.AddTransient<IApiClient, ApiClient>();
-
-    // ViewModels
-    builder.Services.AddTransient<MainViewModel>();
-    builder.Services.AddTransient<DetailViewModel>();
-
-    // Pages
-    builder.Services.AddTransient<MainPage>();
-    builder.Services.AddTransient<DetailPage>();
-
-    return builder.Build();
-}
+// ✅ ViewModels are Transient — fresh instance each navigation
+builder.Services.AddTransient<DetailViewModel>();
 ```
 
-## Lifetime Guidance
-| Lifetime | Use When | Examples |
-|-----------|----------|----------|
-| `AddSingleton<T>` | Shared state, expensive to create, or app-wide config | Database connection, settings service, HttpClient factory |
-| `AddTransient<T>` | Stateless, lightweight, or per-request usage | ViewModels, pages, API call wrappers |
-| `AddScoped<T>` | Per-scope lifetime (rarely used in MAUI — no built-in scope per page) | Scoped unit-of-work in manually created scopes |
+> Register **Pages and ViewModels as Transient**. Register **services that hold
+> shared state as Singleton** (e.g., `IDataService`, `HttpClient` factory).
 
-> **Rule of thumb:** Use `AddTransient` for ViewModels and Pages. Use `AddSingleton` for
-> services that hold shared state or are expensive to construct. Avoid `AddScoped` unless
-> you create and manage `IServiceScope` instances yourself.
+---
 
-## Constructor Injection (Preferred)
-Inject dependencies through the constructor. The DI container resolves them automatically
-when the type is itself resolved from the container:
+## Gotcha: XAML Resource Parsing vs. DI Timing
+
+XAML resources (`App.xaml` styles, converters) are parsed **during
+`InitializeComponent()`** — before the DI container is fully available. If a
+resource or converter needs a service, resolve it in `CreateWindow()`, not
+in the constructor.
 
 ```csharp
-public class MainViewModel
+// ❌ Resolving services during XAML parse — container may not be ready
+public App(IDataService data)
 {
-    private readonly IDataService _dataService;
-    private readonly IApiClient _apiClient;
-
-    public MainViewModel(IDataService dataService, IApiClient apiClient)
-    {
-        _dataService = dataService;
-        _apiClient = apiClient;
-    }
+    InitializeComponent(); // XAML parses here
+    _data = data;          // may fail for types not yet resolved
 }
-```
 
-## ViewModel → Page Pattern
-Register both the ViewModel and the Page. Inject the ViewModel into the Page constructor
-and assign it as `BindingContext`:
-
-```csharp
-public partial class MainPage : ContentPage
+// ✅ Defer service resolution to CreateWindow
+public partial class App : Application
 {
-    public MainPage(MainViewModel viewModel)
+    private readonly IServiceProvider _services;
+
+    public App(IServiceProvider services)
     {
+        _services = services;
         InitializeComponent();
-        BindingContext = viewModel;
+    }
+
+    protected override Window CreateWindow(IActivationState? activationState)
+    {
+        // Safe — container is fully built
+        var mainPage = _services.GetRequiredService<MainPage>();
+        return new Window(new AppShell());
     }
 }
 ```
 
-## Automatic Resolution via Shell Navigation
-When Pages are registered in the DI container **and** registered as Shell routes, Shell
-resolves them (and their dependencies) automatically:
+---
+
+## Gotcha: Unregistered Page Silently Skips DI
+
+If a Page is used in Shell XAML (`<ShellContent ContentTemplate="...">`) but
+**not registered** in `builder.Services`, MAUI instantiates it with the
+parameterless constructor. Dependencies are silently `null` — no exception.
 
 ```csharp
-// In MauiProgram.cs
+// ❌ Page not registered — constructor injection silently skipped
+// builder.Services.AddTransient<DetailPage>(); // missing!
+
+// ✅ Always register pages that need injection
 builder.Services.AddTransient<DetailPage>();
 builder.Services.AddTransient<DetailViewModel>();
-
-// Route registration (AppShell.xaml.cs or startup)
-Routing.RegisterRoute(nameof(DetailPage), typeof(DetailPage));
-
-// Navigation — DI resolves DetailPage and its DetailViewModel
-await Shell.Current.GoToAsync(nameof(DetailPage));
 ```
 
-## Explicit Resolution
-When constructor injection is not available, resolve services explicitly:
+---
+
+## Anti-Pattern: Service Locator Overuse
 
 ```csharp
-// From any Element with a Handler
-var service = this.Handler.MauiContext.Services.GetService<IDataService>();
-```
-
-### IServiceProvider Injection
-Inject `IServiceProvider` when you need to resolve services dynamically:
-
-```csharp
-public class MyService
+// ❌ Service locator scattered through code — hard to test, hides dependencies
+public void DoWork()
 {
-    private readonly IServiceProvider _serviceProvider;
+    var service = this.Handler.MauiContext.Services.GetService<IDataService>();
+    service.Load();
+}
 
-    public MyService(IServiceProvider serviceProvider)
-    {
-        _serviceProvider = serviceProvider;
-    }
-
-    public void DoWork()
-    {
-        var api = _serviceProvider.GetRequiredService<IApiClient>();
-    }
+// ✅ Constructor injection — explicit, testable
+public class MyViewModel(IDataService dataService)
+{
+    public void DoWork() => dataService.Load();
 }
 ```
 
-## Platform-Specific Service Registration
-Use preprocessor directives to register platform-specific implementations:
+> Use explicit resolution (`Handler.MauiContext.Services`) only when constructor
+> injection is genuinely unavailable (e.g., inside a custom handler or
+> platform callback).
+
+---
+
+## Platform-Specific Registration Pitfall
+
+When using `#if` directives for platform services, ensure the **interface**
+is always registered — otherwise consumers on untargeted platforms get a
+runtime `null`.
 
 ```csharp
-// In MauiProgram.cs
+// ❌ No registration on Windows — GetService returns null
+#if ANDROID
+builder.Services.AddSingleton<INotificationService, AndroidNotificationService>();
+#elif IOS || MACCATALYST
+builder.Services.AddSingleton<INotificationService, AppleNotificationService>();
+#endif
+
+// ✅ Cover all platforms or provide a no-op fallback
 #if ANDROID
 builder.Services.AddSingleton<INotificationService, AndroidNotificationService>();
 #elif IOS || MACCATALYST
@@ -141,62 +142,14 @@ builder.Services.AddSingleton<INotificationService, WindowsNotificationService>(
 #endif
 ```
 
-## Interface-First Pattern for Testability
-Define interfaces for services so implementations can be swapped in tests:
+---
 
-```csharp
-public interface IDataService
-{
-    Task<List<Item>> GetItemsAsync();
-}
+## Checklist
 
-public class DataService : IDataService
-{
-    public async Task<List<Item>> GetItemsAsync() { /* ... */ }
-}
-
-// Register the interface → implementation mapping
-builder.Services.AddSingleton<IDataService, DataService>();
-```
-
-In tests, substitute a mock without touching production code:
-
-```csharp
-var services = new ServiceCollection();
-services.AddSingleton<IDataService, FakeDataService>();
-```
-
-## Gotcha: XAML Resource Parsing vs. DI Timing
-XAML resources (styles, resource dictionaries in `App.xaml`) are parsed **before** the
-`App` class is fully resolved from the container. If a resource or converter needs a
-service, inject `IServiceProvider` into the `App` constructor and resolve what you need
-in `CreateWindow()`:
-
-```csharp
-public partial class App : Application
-{
-    private readonly IServiceProvider _services;
-
-    public App(IServiceProvider services)
-    {
-        _services = services;
-        InitializeComponent(); // XAML resources parse here
-    }
-
-    protected override Window CreateWindow(IActivationState? activationState)
-    {
-        // Safe to resolve services here — container is fully built
-        var mainPage = _services.GetRequiredService<MainPage>();
-        return new Window(new AppShell());
-    }
-}
-```
-
-## Quick Checklist
-
-- Register every Page and ViewModel you want injected in `MauiProgram.cs`.
-- Prefer constructor injection over service-locator calls.
-- Use `AddSingleton` only for truly shared or expensive services.
-- Use interfaces for any service you want to mock in tests.
-- Use `#if` directives for platform-specific implementations.
-- Resolve late-bound services in `CreateWindow()`, not during XAML parse.
+- [ ] Every Page and ViewModel that needs injection is registered in `MauiProgram.cs`
+- [ ] Pages/ViewModels are `AddTransient`; shared services are `AddSingleton`
+- [ ] Constructor injection used everywhere possible; service locator only as last resort
+- [ ] Interfaces defined for any service you need to mock in tests
+- [ ] Platform-specific `#if` registrations cover all target platforms (or provide fallback)
+- [ ] Late-bound services resolved in `CreateWindow()`, not during XAML parse
+- [ ] `AddScoped` only used when you manually manage `IServiceScope`

@@ -14,131 +14,80 @@ description: >
 
 # .NET MAUI Custom Handlers
 
-Use this skill when creating or customizing .NET MAUI handlers—the layer that
-connects cross-platform controls to platform-specific native views.
+## Decision: Customize Existing vs. Create New
+
+| Scenario | Approach |
+|---|---|
+| Change how a built-in control looks/behaves on one platform | **Customize** — use `AppendToMapping` / `PrependToMapping` |
+| Need the change on only some instances of a control | **Customize** — subclass the control + type-check in mapper |
+| Need a completely new cross-platform control with native backing | **Create new** handler with partial classes |
+
+> ⚠️ **Prefer `AppendToMapping`** over `ModifyMapping`. `ModifyMapping` replaces
+> the default mapper action entirely — if the framework adds behaviour in a
+> future release, your override silently drops it.
 
 ---
 
-## Workflow 1 — Customize Existing Handlers
+## Gotchas & Common Mistakes
 
-Mapper methods let you change how **any existing control** renders on each
-platform without subclassing the handler itself.
+### Mapper customizations are global
 
-### Mapper Methods
-
-| Method | When it runs |
-|---|---|
-| `PrependToMapping` | Before the default mapper action |
-| `ModifyMapping` | Replaces the default mapper action |
-| `AppendToMapping` | After the default mapper action |
-
-### Basic Pattern
+Every instance of the control is affected. Guard with a subclass check for
+instance-specific behaviour:
 
 ```csharp
-// In MauiProgram.cs or a startup helper
-Microsoft.Maui.Handlers.EntryHandler.Mapper.AppendToMapping("NoBorder", (handler, view) =>
-{
-#if ANDROID
-    handler.PlatformView.Background = null;
-#elif IOS || MACCATALYST
-    handler.PlatformView.BorderStyle = UIKit.UITextBorderStyle.None;
-#elif WINDOWS
-    handler.PlatformView.BorderThickness = new Microsoft.UI.Xaml.Thickness(0);
-#endif
-});
-```
-
-- `handler.PlatformView` — the native view (Android `EditText`, iOS `UITextField`, etc.).
-- `handler.VirtualView` — the cross-platform .NET MAUI control.
-- Customizations are **global**: every instance of the control is affected.
-
-### Instance-Specific Customization
-
-Subclass the control and check the type inside the mapper:
-
-```csharp
-public class BorderlessEntry : Entry { }
-
+// ❌ Removes borders from EVERY Entry in the app
 EntryHandler.Mapper.AppendToMapping("NoBorder", (handler, view) =>
 {
-    if (view is not BorderlessEntry)
-        return;
+#if ANDROID
+    handler.PlatformView.Background = null;
+#endif
+});
 
+// ✅ Only affects BorderlessEntry instances
+EntryHandler.Mapper.AppendToMapping("NoBorder", (handler, view) =>
+{
+    if (view is not BorderlessEntry) return;
 #if ANDROID
     handler.PlatformView.Background = null;
 #endif
 });
 ```
 
-### Handler Lifecycle Events
+### Unsubscribe native events in `HandlerChanging`
 
-Use `HandlerChanged` / `HandlerChanging` to subscribe and unsubscribe to
-native events on a per-instance basis:
+Failing to remove native event handlers causes **memory leaks** because the
+native view may outlive the managed wrapper.
 
 ```csharp
-var entry = new Entry();
+// ❌ Subscribes but never unsubscribes — leaks
+entry.HandlerChanged += (s, e) =>
+{
+#if ANDROID
+    ((Entry)s!).Handler!.PlatformView.As<Android.Widget.EditText>()!
+        .FocusChange += OnNativeFocusChange;
+#endif
+};
+
+// ✅ Pair subscribe in HandlerChanged with unsubscribe in HandlerChanging
 entry.HandlerChanged += OnHandlerChanged;
 entry.HandlerChanging += OnHandlerChanging;
-
-void OnHandlerChanged(object? sender, EventArgs e)
-{
-    if (sender is Entry { Handler.PlatformView: { } platformView })
-    {
-#if ANDROID
-        platformView.FocusChange += OnNativeFocusChange;
-#endif
-    }
-}
-
-void OnHandlerChanging(object? sender, HandlerChangingEventArgs e)
-{
-    if (e.OldHandler?.PlatformView is { } oldView)
-    {
-#if ANDROID
-        oldView.FocusChange -= OnNativeFocusChange;
-#endif
-    }
-}
 ```
 
-> **Always unsubscribe in `HandlerChanging`** to prevent memory leaks when the
-> handler is disconnected or replaced.
+### Partial class name/namespace mismatch
 
----
+Namespace and class name **must match exactly** across the shared handler file
+and every platform file. A mismatch silently creates separate classes — no
+compiler error, just a handler that does nothing on that platform.
 
-## Workflow 2 — Create a New Handler
+### Conditional `using` placement
 
-Use this when you need a completely new cross-platform control backed by
-platform-specific native views.
-
-### Step 1 — Cross-Platform Control
-
-```csharp
-namespace MyApp.Controls;
-
-public class VideoPlayer : View
-{
-    public static readonly BindableProperty SourceProperty =
-        BindableProperty.Create(nameof(Source), typeof(string), typeof(VideoPlayer));
-
-    public string? Source
-    {
-        get => (string?)GetValue(SourceProperty);
-        set => SetValue(SourceProperty, value);
-    }
-
-    // Use events or commands for actions the native view triggers
-    public event EventHandler? PlaybackCompleted;
-    internal void OnPlaybackCompleted() => PlaybackCompleted?.Invoke(this, EventArgs.Empty);
-}
-```
-
-### Step 2 — Shared Handler with Mappers
-
-Create a **partial class** so platform files can supply the native view:
+The `using PlatformView = ...` aliases must be at the **top of the shared
+handler file** (not the platform files) so the `ViewHandler<TControl, TPlatformView>`
+base-class generic resolves correctly per platform.
 
 ```csharp
-// Handlers/VideoPlayerHandler.cs
+// ✅ Top of Handlers/VideoPlayerHandler.cs
 #if ANDROID
 using PlatformView = Android.Widget.VideoView;
 #elif IOS || MACCATALYST
@@ -146,93 +95,45 @@ using PlatformView = AVKit.AVPlayerViewController;
 #elif WINDOWS
 using PlatformView = Microsoft.UI.Xaml.Controls.MediaPlayerElement;
 #endif
-
-namespace MyApp.Handlers;
-
-public partial class VideoPlayerHandler : ViewHandler<VideoPlayer, PlatformView>
-{
-    public static IPropertyMapper<VideoPlayer, VideoPlayerHandler> PropertyMapper =
-        new PropertyMapper<VideoPlayer, VideoPlayerHandler>(ViewMapper)
-        {
-            [nameof(VideoPlayer.Source)] = MapSource,
-        };
-
-    public static CommandMapper<VideoPlayer, VideoPlayerHandler> CommandMapper =
-        new(ViewCommandMapper);
-
-    public VideoPlayerHandler()
-        : base(PropertyMapper, CommandMapper) { }
-
-    // Each platform partial implements CreatePlatformView() and MapSource()
-}
 ```
 
-### Step 3 — Platform Implementations
+### Missing `CreatePlatformView()`
 
-Each platform file completes the partial class.
-
-```csharp
-// Handlers/VideoPlayerHandler.Android.cs
-namespace MyApp.Handlers;
-
-public partial class VideoPlayerHandler
-{
-    protected override PlatformView CreatePlatformView() => new(Context);
-
-    public static void MapSource(VideoPlayerHandler handler, VideoPlayer control)
-    {
-        if (!string.IsNullOrEmpty(control.Source))
-        {
-            handler.PlatformView.SetVideoURI(
-                Android.Net.Uri.Parse(control.Source));
-        }
-    }
-}
-```
-
-```csharp
-// Handlers/VideoPlayerHandler.iOS.cs
-namespace MyApp.Handlers;
-
-public partial class VideoPlayerHandler
-{
-    protected override PlatformView CreatePlatformView() => new();
-
-    public static void MapSource(VideoPlayerHandler handler, VideoPlayer control)
-    {
-        if (!string.IsNullOrEmpty(control.Source))
-        {
-            var url = Foundation.NSUrl.FromString(control.Source);
-            handler.PlatformView.Player = new AVFoundation.AVPlayer(url);
-        }
-    }
-}
-```
-
-### Step 4 — Register the Handler
-
-```csharp
-// MauiProgram.cs
-builder.ConfigureMauiHandlers(handlers =>
-{
-    handlers.AddHandler<VideoPlayer, VideoPlayerHandler>();
-});
-```
+Each platform partial **must** override `CreatePlatformView()`. Omitting it
+produces a compile error — but the error message points at the base class,
+not your handler, making it confusing to debug.
 
 ---
 
-## Gotchas & Best Practices
+## Mapper Method Selection
 
-1. **Mapper customizations are global** — they affect every instance of the
-   control. Use a subclass check for instance-specific behavior.
-2. **Unsubscribe in `HandlerChanging`** — failing to remove native event
-   handlers causes memory leaks because the native view may outlive the
-   managed wrapper.
-3. **Namespace and class name must match** across all partial files
-   (shared + each platform). A mismatch silently creates separate classes.
-4. **Conditional `using` for `PlatformView`** must be at the top of the
-   shared handler file so the base class generic resolves per platform.
-5. **`CreatePlatformView()`** is required in each platform partial — the
-   handler won't compile without it.
-6. **Use `PropertyMapper` for bindable properties** and `CommandMapper` for
-   fire-and-forget actions sent from the control to the handler.
+| Method | Risk | Use when |
+|---|---|---|
+| `AppendToMapping` | Low — runs after default | Adding behaviour without breaking defaults |
+| `PrependToMapping` | Low — runs before default | Setting initial state that the default can override |
+| `ModifyMapping` | ⚠️ High — replaces default | You intentionally want to suppress the framework's mapper logic |
+
+---
+
+## PropertyMapper vs. CommandMapper
+
+| Mapper | Purpose | Pattern |
+|---|---|---|
+| `PropertyMapper` | Sync a bindable property to the native view | Runs whenever the property value changes |
+| `CommandMapper` | Fire-and-forget action from control → handler | Runs once per invocation, no return value |
+
+> ⚠️ Don't put property sync logic in `CommandMapper` — it won't re-run when
+> the property changes, leading to stale native views.
+
+---
+
+## Checklist — New Handler
+
+- [ ] Cross-platform control inherits `View` (or appropriate base)
+- [ ] Shared handler file has conditional `using PlatformView = ...` aliases
+- [ ] Handler inherits `ViewHandler<TControl, PlatformView>`
+- [ ] `PropertyMapper` maps every bindable property
+- [ ] Each platform partial overrides `CreatePlatformView()`
+- [ ] Namespace + class name identical across all partial files
+- [ ] Handler registered in `MauiProgram.cs` via `ConfigureMauiHandlers`
+- [ ] Native event subscriptions cleaned up in `HandlerChanging`

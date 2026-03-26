@@ -13,19 +13,18 @@ description: >
 
 # .NET MAUI File Handling
 
-## FilePicker API
+## Critical: Always Use `OpenReadAsync()`, Not `FullPath`
 
-Use `FilePicker.Default` to let users select files from the device.
-
-### Single file
+Some platforms (especially Android) return **content URIs**, not file system
+paths. Reading `FullPath` directly will throw or return empty data.
 
 ```csharp
-var result = await FilePicker.Default.PickAsync(new PickOptions
-{
-    PickerTitle = "Select a file",
-    FileTypes = FilePickerFileType.Images
-});
+// ❌ Breaks on Android — FullPath may be a content:// URI
+var result = await FilePicker.Default.PickAsync();
+var bytes = File.ReadAllBytes(result.FullPath);
 
+// ✅ Works on all platforms
+var result = await FilePicker.Default.PickAsync();
 if (result is not null)
 {
     using var stream = await result.OpenReadAsync();
@@ -33,154 +32,126 @@ if (result is not null)
 }
 ```
 
-### Multiple files
+---
+
+## Platform File-Type Format Gotcha
+
+Each platform uses a **different format** for custom `FilePickerFileType`.
+Mixing them up causes the picker to show no files or crash.
+
+| Platform | Format | Example |
+|---|---|---|
+| Android | MIME types | `"application/json"` |
+| iOS / macOS | UTType identifiers | `"public.json"` |
+| Windows | Dot-prefixed extensions | `".json"` |
 
 ```csharp
-var results = await FilePicker.Default.PickMultipleAsync(new PickOptions
-{
-    PickerTitle = "Select files",
-    FileTypes = FilePickerFileType.Videos
-});
+// ❌ Using file extensions for Android — picker shows nothing
+{ DevicePlatform.Android, new[] { ".json", ".txt" } }
 
-foreach (var file in results)
-{
-    // file.FileName, file.FullPath, file.ContentType
-}
+// ✅ Correct MIME types for Android
+{ DevicePlatform.Android, new[] { "application/json", "text/plain" } }
 ```
 
-### PickOptions
-
-| Property    | Type                 | Purpose                              |
-|-------------|----------------------|--------------------------------------|
-| `PickerTitle` | `string`           | Title shown on the picker dialog     |
-| `FileTypes`   | `FilePickerFileType` | Restricts selectable file types    |
-
-## FilePickerFileType
-
-### Built-in types
-
-- `FilePickerFileType.Images` — common image formats
-- `FilePickerFileType.Png` — PNG only
-- `FilePickerFileType.Jpeg` — JPEG only
-- `FilePickerFileType.Videos` — common video formats
-- `FilePickerFileType.Pdf` — PDF files
-
-### Custom per-platform type
-
-```csharp
-var customFileType = new FilePickerFileType(
-    new Dictionary<DevicePlatform, IEnumerable<string>>
-    {
-        { DevicePlatform.Android, new[] { "application/json", "text/plain" } },   // MIME types
-        { DevicePlatform.iOS, new[] { "public.json", "public.plain-text" } },     // UTTypes
-        { DevicePlatform.macOS, new[] { "public.json", "public.plain-text" } },   // UTTypes
-        { DevicePlatform.WinUI, new[] { ".json", ".txt" } }                       // file extensions
-    });
-```
-
-> **Key rule:** Android uses MIME types, iOS/macOS use UTType identifiers, Windows uses dot-prefixed file extensions.
-
-## FileResult
-
-Returned by `PickAsync` and `PickMultipleAsync`.
-
-| Property        | Type     | Notes                                      |
-|-----------------|----------|--------------------------------------------|
-| `FullPath`      | `string` | Platform-specific absolute path            |
-| `FileName`      | `string` | File name with extension                   |
-| `ContentType`   | `string` | MIME type of the file                      |
-| `OpenReadAsync()` | `Task<Stream>` | Preferred way to read file contents |
-
-> **Best practice:** Always use `OpenReadAsync()` instead of reading `FullPath` directly—some platforms return content URIs, not file system paths.
-
-## FileSystem Helpers
-
-Access via `FileSystem.Current`.
-
-### Directory paths
-
-| Property            | Purpose                        | Writable |
-|---------------------|--------------------------------|----------|
-| `CacheDirectory`    | Temp/cache data                | Yes      |
-| `AppDataDirectory`  | Persistent app-private data    | Yes      |
-
-### Reading bundled files
-
-```csharp
-using var stream = await FileSystem.Current.OpenAppPackageFileAsync("data.json");
-using var reader = new StreamReader(stream);
-string contents = await reader.ReadToEndAsync();
-```
-
-## Bundled Files (Resources/Raw)
-
-Place files in the `Resources/Raw` folder. They receive the **MauiAsset** build action automatically.
-
-- Files are read-only at runtime.
-- Access via `OpenAppPackageFileAsync("filename.ext")`.
-- Subdirectories are **flattened** on some platforms—use unique file names.
-
-### Copy bundled file to writable location
-
-```csharp
-public async Task<string> CopyToAppDataAsync(string filename)
-{
-    string targetPath = Path.Combine(FileSystem.Current.AppDataDirectory, filename);
-
-    if (!File.Exists(targetPath))
-    {
-        using var source = await FileSystem.Current.OpenAppPackageFileAsync(filename);
-        using var dest = File.Create(targetPath);
-        await source.CopyToAsync(dest);
-    }
-
-    return targetPath;
-}
-```
-
-> Use this pattern whenever you need to modify a bundled file at runtime.
-
-## Permissions
-
-### Android
-
-| Android version | Permission required                  |
-|-----------------|--------------------------------------|
-| ≤ 12 (API 32)  | `READ_EXTERNAL_STORAGE`              |
-| ≥ 13 (API 33)  | `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_AUDIO` (granular) |
-
-Declare in `Platforms/Android/AndroidManifest.xml`. Request at runtime with `Permissions.RequestAsync<Permissions.StorageRead>()` or the granular media permissions.
-
-### iOS
-
-- FilePicker works without special permissions for on-device files.
-- For iCloud access, enable the **iCloud** capability and configure entitlements.
-
-### macOS (Mac Catalyst)
-
-- Enable **App Sandbox** entitlements.
-- Grant `com.apple.security.files.user-selected.read-only` (or read-write) for picker access.
-
-### Windows
-
-- Packaged apps have full picker access without extra declarations.
-
-## Platform Path Differences
-
-| Platform      | `AppDataDirectory` location                        | `CacheDirectory` location                     |
-|---------------|---------------------------------------------------|------------------------------------------------|
-| Android       | `/data/data/<package>/files`                      | `/data/data/<package>/cache`                   |
-| iOS / macOS   | `<app-sandbox>/Library/`                          | `<app-sandbox>/Library/Caches/`                |
-| Windows       | `<LocalAppData>/<PackageName>/LocalState`         | `<LocalAppData>/<PackageName>/LocalCache`      |
+---
 
 ## Common Pitfalls
 
-1. **Cannot modify bundled files directly.** `Resources/Raw` assets are embedded read-only. Copy to `AppDataDirectory` first.
+### Bundled files are read-only
 
-2. **iOS app ID changes on rebuild.** The sandbox path includes an app GUID that changes across clean builds. Never hard-code absolute paths—always use `FileSystem.Current.AppDataDirectory`.
+`Resources/Raw` assets cannot be modified at runtime. Attempting to write
+throws an exception (or silently fails on some platforms).
 
-3. **Android: cannot get bundled stream length.** `OpenAppPackageFileAsync` may return a stream where `Length` throws. Read the stream fully or copy to a `MemoryStream` if you need the size.
+```csharp
+// ❌ Trying to write to a bundled file
+var path = "data.json"; // inside Resources/Raw
+File.WriteAllText(path, newContent); // fails
 
-4. **Windows: virtualized file system for packaged apps.** Writes to classic paths like `%AppData%` are silently redirected. Use `AppDataDirectory` and `CacheDirectory` for reliable cross-platform paths.
+// ✅ Copy to AppDataDirectory first, then modify
+string targetPath = Path.Combine(FileSystem.Current.AppDataDirectory, "data.json");
+if (!File.Exists(targetPath))
+{
+    using var source = await FileSystem.Current.OpenAppPackageFileAsync("data.json");
+    using var dest = File.Create(targetPath);
+    await source.CopyToAsync(dest);
+}
+// Now safe to read/write targetPath
+```
 
-5. **FilePicker returns null on cancellation.** Always null-check the result before accessing properties.
+### Bundled subdirectories are flattened
+
+On some platforms, `Resources/Raw/subdir/file.txt` becomes just `file.txt`.
+Use **unique file names** regardless of subdirectory structure.
+
+### iOS sandbox path changes on rebuild
+
+The iOS sandbox path includes an app GUID that changes across clean builds.
+Hard-coded absolute paths break silently.
+
+```csharp
+// ❌ Hard-coded path — breaks after clean rebuild
+var path = "/var/mobile/.../Documents/data.json";
+
+// ✅ Always use the FileSystem helper
+var path = Path.Combine(FileSystem.Current.AppDataDirectory, "data.json");
+```
+
+### Android: bundled stream has no `Length`
+
+`OpenAppPackageFileAsync` may return a stream where `.Length` throws
+`NotSupportedException`. Copy to a `MemoryStream` if you need the size.
+
+```csharp
+// ❌ Throws on Android
+using var stream = await FileSystem.Current.OpenAppPackageFileAsync("data.json");
+var size = stream.Length; // NotSupportedException
+
+// ✅ Copy first if you need the length
+using var stream = await FileSystem.Current.OpenAppPackageFileAsync("data.json");
+using var ms = new MemoryStream();
+await stream.CopyToAsync(ms);
+var size = ms.Length;
+```
+
+### Windows: virtualized file system
+
+Packaged apps silently redirect writes to classic paths like `%AppData%`.
+Always use `AppDataDirectory` and `CacheDirectory` for reliable
+cross-platform paths.
+
+### FilePicker returns `null` on cancellation
+
+```csharp
+// ❌ NullReferenceException when user cancels
+var result = await FilePicker.Default.PickAsync();
+using var stream = await result.OpenReadAsync();
+
+// ✅ Always null-check
+var result = await FilePicker.Default.PickAsync();
+if (result is null) return;
+using var stream = await result.OpenReadAsync();
+```
+
+---
+
+## Android Permissions (API 33+ change)
+
+Android 13 replaced `READ_EXTERNAL_STORAGE` with granular media permissions.
+Using the old permission on API 33+ silently grants nothing.
+
+| Android version | Required permission |
+|---|---|
+| ≤ 12 (API 32) | `READ_EXTERNAL_STORAGE` |
+| ≥ 13 (API 33) | `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_AUDIO` |
+
+---
+
+## Checklist
+
+- [ ] Use `OpenReadAsync()` — never read `FullPath` directly
+- [ ] Null-check `FilePicker` result before accessing properties
+- [ ] Custom `FilePickerFileType` uses correct format per platform (MIME / UTType / extension)
+- [ ] Bundled files copied to `AppDataDirectory` before modification
+- [ ] Unique file names in `Resources/Raw` (subdirectories are flattened)
+- [ ] Android manifest declares correct permission for target API level
+- [ ] macOS: App Sandbox entitlement includes file access
