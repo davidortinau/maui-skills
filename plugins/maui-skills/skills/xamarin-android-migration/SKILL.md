@@ -17,295 +17,89 @@ description: >
 
 # Xamarin.Android → .NET for Android Migration
 
-Use this skill when migrating a Xamarin.Android native app (not Xamarin.Forms)
-to .NET for Android.
+For SDK-style project templates, MSBuild property tables, ABI conversion, namespace mappings, and CLI commands, see `references/android-migration-api.md`.
 
-> **Field-tested advice:** Android migration is significantly harder than iOS.
+> ⚠️ **Field-tested advice:** Android migration is significantly harder than iOS.
 > Expect more UI bugs, OEM-specific rendering differences, and issues not
-> reproducible on emulators. Test on physical devices.
+> reproducible on emulators. **Test on physical devices.**
 
-## Migration Workflow Overview
+## Migration Workflow
 
-1. Create a new .NET for Android project
-2. Convert project file to SDK-style format
-3. Update MSBuild properties (ABIs, AOT, etc.)
-4. Update AndroidManifest.xml
-5. Copy code and resources
+1. Create new .NET for Android project (`dotnet new android`)
+2. Copy code and resources into the new project
+3. Update MSBuild properties (see `references/android-migration-api.md`)
+4. Update AndroidManifest.xml — remove `<uses-sdk>`, use csproj properties
+5. Delete `Resource.designer.cs` (regenerated automatically)
 6. Update NuGet dependencies
 7. Migrate binding libraries (if applicable)
-8. Set up Xamarin.Essentials replacement (if applicable)
+8. Replace Xamarin.Essentials with `<UseMauiEssentials>true</UseMauiEssentials>`
 9. Handle encoding changes
-10. Build, test on physical devices
+10. Delete `bin/`/`obj/`, build, test on physical devices
 
----
+> **Strategy:** Create a new project and copy code into it — don't edit the existing project file in place.
 
-## Migration Strategy
+## Critical Gotchas
 
-Create a new .NET for Android project with the same name, then copy code into it.
-This is simpler than editing the existing project file.
-
-```shell
-dotnet new android --output MyAndroidApp --packageName com.mycompany.myandroidapp
-```
-
----
-
-## Step 1 — SDK-Style Project File
-
-A .NET for Android project uses the SDK-style format:
+### ⚠️ Remove `<uses-sdk>` from AndroidManifest.xml
 
 ```xml
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net8.0-android</TargetFramework>
-    <SupportedOSPlatformVersion>21</SupportedOSPlatformVersion>
-    <OutputType>Exe</OutputType>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <ApplicationId>com.companyname.myapp</ApplicationId>
-    <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
-  </PropertyGroup>
-</Project>
-```
-
-For library projects, omit `<OutputType>` or set it to `Library`.
-
-> Replace `net8.0-android` with `net9.0-android` or `net10.0-android` as needed.
-> The TFM denotes the project as .NET (e.g., `net8.0-android` maps to Android API 34).
-
----
-
-## Step 2 — MSBuild Property Changes
-
-| Xamarin.Android Property | .NET for Android Equivalent | Notes |
-|-------------------------|---------------------------|-------|
-| `AndroidSupportedAbis` | `RuntimeIdentifiers` | See conversion table below |
-| `AotAssemblies` | `RunAOTCompilation` | Deprecated in .NET 7 |
-| `AndroidClassParser` | *(default: `class-parse`)* | `jar2xml` not supported |
-| `AndroidDexTool` | *(default: `d8`)* | `dx` not supported |
-| `AndroidCodegenTarget` | *(default: `XAJavaInterop1`)* | `XamarinAndroid` not supported |
-| `AndroidManifest` | *(default: `AndroidManifest.xml` in root)* | No longer in `Properties/` |
-| `DebugType` | *(default: `portable`)* | `full` and `pdbonly` not supported |
-| `MonoSymbolArchive` | *(removed)* | `mono-symbolicate` not supported |
-| `MAndroidI18n` | `System.Text.Encoding.CodePages` NuGet | See encoding section |
-| `AndroidUseIntermediateDesignerFile` | *(default: `True`)* | |
-| `AndroidBoundExceptionType` | *(default: `System`)* | Aligns with .NET semantics |
-
-### ABI → RuntimeIdentifier Conversion
-
-| `AndroidSupportedAbis` | `RuntimeIdentifiers` |
-|------------------------|---------------------|
-| `armeabi-v7a` | `android-arm` |
-| `arm64-v8a` | `android-arm64` |
-| `x86` | `android-x86` |
-| `x86_64` | `android-x64` |
-
-```xml
-<!-- Xamarin.Android -->
-<AndroidSupportedAbis>armeabi-v7a;arm64-v8a;x86;x86_64</AndroidSupportedAbis>
-
-<!-- .NET for Android -->
-<RuntimeIdentifiers>android-arm;android-arm64;android-x86;android-x64</RuntimeIdentifiers>
-```
-
----
-
-## Step 3 — AndroidManifest.xml Changes
-
-Remove `<uses-sdk>` from AndroidManifest.xml. Use MSBuild properties instead:
-
-```xml
-<!-- BEFORE (Xamarin.Android AndroidManifest.xml) -->
+<!-- ❌ Xamarin-style — causes build warnings/errors -->
 <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="33" />
 
-<!-- AFTER (.NET for Android csproj) -->
-<PropertyGroup>
-    <TargetFramework>net8.0-android</TargetFramework>  <!-- targetSdkVersion -->
-    <SupportedOSPlatformVersion>21</SupportedOSPlatformVersion>  <!-- minSdkVersion -->
-</PropertyGroup>
+<!-- ✅ Use MSBuild properties instead -->
+<TargetFramework>net8.0-android</TargetFramework>
+<SupportedOSPlatformVersion>21</SupportedOSPlatformVersion>
 ```
 
-`TargetFramework` maps to `android:targetSdkVersion` — it's set automatically
-at build time from the TFM (e.g., `net8.0-android34.0` → API 34).
+### ⚠️ Delete `Resource.designer.cs`
 
----
+This file is auto-generated. Leftover copies from Xamarin cause duplicate symbol errors. **Delete it** — it will be regenerated.
 
-## Step 4 — Copy Code and Resources
+### ⚠️ No `.dll.config` or `.exe.config` Support
 
-1. Copy source files, layouts, drawables, and other resources from the Xamarin
-   project to the new project (same folder structure).
-2. Copy project properties (conditional compilation, code signing) by comparing
-   project files side-by-side.
-3. **Delete `Resource.designer.cs`** — it will be regenerated.
-4. Delete all `bin/` and `obj/` folders.
+`.dll.config` and `<dllmap>` are not supported in .NET Core. If your app uses `System.Configuration.ConfigurationManager`, migrate to `appsettings.json` or platform preferences.
 
----
-
-## Step 5 — Update NuGet Dependencies
-
-| Compatible Frameworks | Incompatible |
-|----------------------|-------------|
-| `net8.0-android` | |
-| `monoandroid` | |
-| `monoandroidXX.X` | |
-
-> Android is unique: NuGet packages targeting `monoandroid` still work on .NET for Android.
-> .NET Standard libraries without incompatible dependencies are also compatible.
-
-If no compatible version exists:
-1. Recompile with .NET TFMs (if you own it)
-2. Look for a preview .NET version
-3. Replace with a .NET-compatible alternative
-
----
-
-## Step 6 — Android Binding Library Migration
-
-For binding libraries, create a new project and copy bindings:
-
-```shell
-dotnet new android-bindinglib --output MyJavaBinding
-```
-
-Key changes:
-- Use SDK-style project format
-- `@(InputJar)`, `@(EmbeddedJar)`, or `@(LibraryProjectZip)` auto-enable
-  `$(AllowUnsafeBlocks)`
-- `AndroidClassParser` defaults to `class-parse` (no `jar2xml`)
-
----
-
-## Step 7 — Xamarin.Essentials in Native Apps
-
-If your Xamarin.Android app used Xamarin.Essentials, the functionality is now
-part of .NET MAUI's platform integration layer:
-
-1. Remove the `Xamarin.Essentials` NuGet package
-2. Add `<UseMauiEssentials>true</UseMauiEssentials>` to your project file
-3. Initialize in your Activity:
+### ⚠️ Essentials: Override Permissions in Every Activity
 
 ```csharp
-using Microsoft.Maui.ApplicationModel;
-
-[Activity(Label = "@string/app_name", MainLauncher = true)]
-public class MainActivity : Activity
-{
-    protected override void OnCreate(Bundle? savedInstanceState)
-    {
-        base.OnCreate(savedInstanceState);
-        Platform.Init(this, savedInstanceState);
-    }
-}
-```
-
-4. Update `using` directives (see namespace table):
-
-| Xamarin.Essentials | .NET MAUI Namespace |
-|-------------------|---------------------|
-| App actions, permissions, version tracking | `Microsoft.Maui.ApplicationModel` |
-| Contacts, email, networking | `Microsoft.Maui.ApplicationModel.Communication` |
-| Battery, sensors, flashlight, haptics | `Microsoft.Maui.Devices` |
-| Media picking, text-to-speech | `Microsoft.Maui.Media` |
-| Clipboard, file sharing | `Microsoft.Maui.ApplicationModel.DataTransfer` |
-| File picking, secure storage, preferences | `Microsoft.Maui.Storage` |
-
-5. Override `OnRequestPermissionsResult` in every Activity:
-
-```csharp
-public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+// ❌ Forgetting this → permissions silently fail
+// ✅ Required in EVERY Activity that uses Essentials
+public override void OnRequestPermissionsResult(
+    int requestCode, string[] permissions, Permission[] grantResults)
 {
     Platform.OnRequestPermissionsResult(requestCode, permissions, grantResults);
     base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
 }
 ```
 
----
+### ⚠️ AndroidManifest.xml Location Changed
 
-## Step 8 — Encoding Changes
+`AndroidManifest.xml` is now in the **project root** (not `Properties/`). The SDK-style project finds it there by default.
 
-Replace `MAndroidI18n` with the `System.Text.Encoding.CodePages` NuGet package:
+## Platform-Specific Pitfalls
 
-```csharp
-// At app startup
-System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
-```
+| Pitfall | Impact | Mitigation |
+|---------|--------|------------|
+| OEM rendering differences | UI bugs not visible on emulators | Test on physical devices from multiple vendors |
+| Shadow rendering varies by OEM/API level | Inconsistent shadow appearance | Implement shadows in platform-specific handler code |
+| Android Wear references | Not supported in .NET for Android | Remove Wear project references |
+| `MAndroidI18n` removed | Encoding errors at runtime | Replace with `System.Text.Encoding.CodePages` NuGet |
+| `AotAssemblies` deprecated | Build warnings | Use `RunAOTCompilation` instead |
+| `jar2xml` not supported | Binding library build failures | Use default `class-parse` parser |
+| `DebugType=full` not supported | Build errors | Use default `portable` |
 
----
+## NuGet Compatibility Note
 
-## Step 9 — AOT Compilation
+Android is unique: packages targeting `monoandroid` **still work** on .NET for Android. No recompilation needed for most Android-specific packages. This is NOT true for iOS/Mac.
 
-Release builds default to profiled AOT:
+If no compatible version exists:
+1. Recompile with .NET TFMs (if you own it)
+2. Look for a preview .NET version
+3. Replace with a .NET-compatible alternative
 
-```xml
-<PropertyGroup Condition="'$(Configuration)' == 'Release'">
-    <RunAOTCompilation>true</RunAOTCompilation>
-    <AndroidEnableProfiledAot>true</AndroidEnableProfiledAot>
-</PropertyGroup>
-```
+## API Currency Warning
 
-To disable AOT, explicitly set both to `false`.
-
----
-
-## Step 10 — Configuration Files
-
-There is **no support** for `.dll.config` or `.exe.config` files in .NET for Android.
-`<dllmap>` configuration elements are not supported in .NET Core.
-
-If your app uses `System.Configuration.ConfigurationManager`, note it has never been
-supported on Android. Migrate to `appsettings.json` or platform preferences.
-
----
-
-## .NET CLI Support
-
-| Command | Description |
-|---------|-------------|
-| `dotnet new android` | Create new app |
-| `dotnet new androidlib` | Create class library |
-| `dotnet new android-bindinglib` | Create binding library |
-| `dotnet new android-activity --name LoginActivity` | Add activity |
-| `dotnet new android-layout --name MyLayout --output Resources/layout` | Add layout |
-| `dotnet build` | Build (produces `.apk`/`.aab`) |
-| `dotnet run --project MyApp.csproj` | Deploy and run on device/emulator |
-| `dotnet publish` | Publish for distribution |
-
-> **Note:** `dotnet build` produces a runnable `.apk`/`.aab` directly (unlike desktop
-> .NET where `publish` is typically needed). Inside IDEs, the `Install` target handles
-> deployment instead.
-
----
-
-## Build and Troubleshoot
-
-1. Delete all `bin/` and `obj/` folders
-2. Delete `Resource.designer.cs`
-3. Build and fix compiler errors iteratively
-4. Check `android:versionCode` and `android:versionName` — these can now live in
-   the csproj as `ApplicationVersion` and `ApplicationDisplayVersion`
-
----
-
-## Platform-Specific Gotchas
-
-- **OEM rendering differences**: Android OEMs customize rendering in ways not
-  reproducible on emulators. Always test on physical devices from multiple vendors.
-- **Shadow rendering**: Varies across OEMs and API levels. Implement shadows in
-  platform-specific handler code rather than relying on the cross-platform `Shadow`
-  property alone.
-- **Android Wear**: Referencing an Android Wear project from an Android app is
-  not supported in .NET for Android.
-
----
-
-## API Currency Note
-
-If your migrated app will also adopt .NET MAUI controls (e.g., via `UseMaui`),
-check the **maui-current-apis** skill for deprecated MAUI APIs to avoid
-(ListView, Frame, Device.*, etc.).
-
----
+If your migrated app will also adopt .NET MAUI controls (e.g., via `UseMaui`), check the **maui-current-apis** skill for deprecated MAUI APIs to avoid (ListView, Frame, Device.*, etc.).
 
 ## Quick Checklist
 
@@ -317,7 +111,8 @@ check the **maui-current-apis** skill for deprecated MAUI APIs to avoid
 6. ☐ Copied source, resources, and project properties
 7. ☐ Deleted `Resource.designer.cs`, `bin/`, `obj/`
 8. ☐ Updated NuGet dependencies
-9. ☐ Added `UseMauiEssentials` if using Essentials
-10. ☐ Replaced `MAndroidI18n` with `System.Text.Encoding.CodePages`
-11. ☐ Verified AOT settings for Release builds
-12. ☐ Tested on physical Android device(s)
+9. ☐ Added `UseMauiEssentials` + `Platform.Init()` if using Essentials
+10. ☐ Overridden `OnRequestPermissionsResult` in every Activity
+11. ☐ Replaced `MAndroidI18n` with `System.Text.Encoding.CodePages`
+12. ☐ Verified AOT settings (`RunAOTCompilation`, not `AotAssemblies`)
+13. ☐ Tested on physical Android device(s) from multiple vendors

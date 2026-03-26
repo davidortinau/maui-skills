@@ -10,43 +10,29 @@ description: >
   performance profiling (use maui-performance), or dependency injection setup (use maui-dependency-injection).
 ---
 
-# .NET MAUI Unit Testing with xUnit
+# .NET MAUI Unit Testing — Gotchas & Best Practices
 
-## Test Project Setup
+For project templates, xUnit examples, ViewModel test patterns, and CLI commands, see `references/unit-testing-api.md`.
 
-Create a class library targeting the same TFM as your MAUI app:
+## ⚠️ TFM Trap: Don't Use Platform-Specific TFMs
 
 ```xml
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFrameworks>net9.0;net10.0</TargetFrameworks>
-    <IsPackable>false</IsPackable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-  </PropertyGroup>
+<!-- ❌ xUnit can't run on platform-specific TFMs -->
+<TargetFramework>net9.0-ios</TargetFramework>
 
-  <ItemGroup>
-    <PackageReference Include="xunit" Version="2.*" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="2.*" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
-    <PackageReference Include="coverlet.collector" Version="6.*" />
-    <PackageReference Include="Moq" Version="4.*" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <ProjectReference Include="..\MyApp\MyApp.csproj" />
-  </ItemGroup>
-</Project>
+<!-- ✅ Use plain .NET TFM for desktop test host -->
+<TargetFrameworks>net9.0;net10.0</TargetFrameworks>
 ```
 
-Use `net9.0` or `net10.0` (not a platform-specific TFM like `net9.0-ios`) so xUnit can run on the desktop test host.
+## ⚠️ OutputType Trap: App Project as Test Dependency
 
-### Conditional OutputType for App Projects
-
-If your test project references an app project directly, prevent the app from building as an executable for the test TFM:
+If your test project references the app project, the app tries to build as `Exe` for the test TFM — this fails. Add a conditional `OutputType`:
 
 ```xml
-<!-- In the MAUI app .csproj -->
+<!-- ❌ App .csproj without conditional — breaks test builds -->
+<OutputType>Exe</OutputType>
+
+<!-- ✅ Library for test TFM, Exe for platform TFMs -->
 <PropertyGroup Condition="'$(TargetFramework)' == 'net9.0'">
   <OutputType>Library</OutputType>
 </PropertyGroup>
@@ -55,50 +41,61 @@ If your test project references an app project directly, prevent the app from bu
 </PropertyGroup>
 ```
 
-## xUnit Fundamentals
+## Common Mistakes
 
-### [Fact] — Single Test Case
+### ❌ Using Static MAUI APIs in ViewModels
+
+ViewModels that directly call static MAUI APIs are untestable:
 
 ```csharp
-public class CalculatorTests
+// ❌ Untestable — Shell.Current requires a running MAUI app
+public async Task GoToDetail(int id)
+    => await Shell.Current.GoToAsync($"detail?id={id}");
+
+// ✅ Inject an interface — fully testable
+public class MyViewModel(INavigationService nav)
 {
-    [Fact]
-    public void Add_TwoNumbers_ReturnsSum()
-    {
-        // Arrange
-        var calculator = new Calculator();
-
-        // Act
-        var result = calculator.Add(2, 3);
-
-        // Assert
-        Assert.Equal(5, result);
-    }
+    public async Task GoToDetail(int id)
+        => await nav.GoToAsync($"detail?id={id}");
 }
 ```
 
-### [Theory] / [InlineData] — Parameterised Tests
+Static APIs to wrap behind interfaces:
+- `Shell.Current` → `INavigationService`
+- `Application.Current` → avoid entirely
+- `SecureStorage.Default` → `ISecureStorage`
+- `Connectivity.Current` → `IConnectivity`
+
+### ❌ Asserting on UI Bindings Instead of ViewModel State
 
 ```csharp
-public class ConverterTests
-{
-    [Theory]
-    [InlineData(0, 32)]
-    [InlineData(100, 212)]
-    [InlineData(-40, -40)]
-    public void CelsiusToFahrenheit_ReturnsExpected(double celsius, double expected)
-    {
-        var result = TemperatureConverter.CelsiusToFahrenheit(celsius);
-        Assert.Equal(expected, result, precision: 2);
-    }
-}
+// ❌ Testing the binding — fragile, needs a running UI
+Assert.Equal("Hello", label.Text);
+
+// ✅ Testing the ViewModel — fast, no platform dependency
+Assert.Equal("Hello", viewModel.Title);
+Assert.True(viewModel.SaveCommand.CanExecute(null));
 ```
 
-## Interface-First Architecture
+## Mocking Strategy for MAUI Services
 
-Define service interfaces so ViewModels can be tested without MAUI platform dependencies:
+| MAUI Service | Mock Strategy |
+|-------------|---------------|
+| `ISecureStorage` | `Mock<ISecureStorage>` — stub `GetAsync`/`SetAsync` |
+| `IPreferences` | `Mock<IPreferences>` — stub `Get`/`Set`/`Remove` |
+| `IConnectivity` | `Mock<IConnectivity>` — return `NetworkAccess` |
+| `IGeolocation` | `Mock<IGeolocation>` — return fixed `Location` |
+| `IFilePicker` | `Mock<IFilePicker>` — return `FileResult` |
+| `IMediaPicker` | `Mock<IMediaPicker>` — return `FileResult` |
+| Shell navigation | Abstract behind `INavigationService` |
+| `IDispatcher` | Stub `Dispatch` to invoke action synchronously |
+
+## Architecture: Interface-First for Testability
+
+Define service interfaces so ViewModels have zero MAUI platform dependencies:
 
 ```csharp
+// ✅ These make your entire ViewModel layer testable
 public interface INavigationService
 {
     Task GoToAsync(string route);
@@ -113,91 +110,20 @@ public interface IDialogService
 
 Register implementations in `MauiProgram.cs`; inject interfaces into ViewModels.
 
-## ViewModel Testing Pattern
-
-```csharp
-public class ItemsViewModelTests
-{
-    private readonly Mock<IItemService> _itemServiceMock = new();
-    private readonly Mock<INavigationService> _navMock = new();
-
-    private ItemsViewModel CreateSut() =>
-        new(_itemServiceMock.Object, _navMock.Object);
-
-    [Fact]
-    public async Task LoadItems_PopulatesCollection()
-    {
-        // Arrange
-        var items = new List<Item> { new("A"), new("B") };
-        _itemServiceMock.Setup(s => s.GetAllAsync()).ReturnsAsync(items);
-        var sut = CreateSut();
-
-        // Act
-        await sut.LoadItemsCommand.ExecuteAsync(null);
-
-        // Assert
-        Assert.Equal(2, sut.Items.Count);
-        Assert.False(sut.IsBusy);
-    }
-
-    [Fact]
-    public async Task SelectItem_NavigatesToDetail()
-    {
-        // Arrange
-        var sut = CreateSut();
-        var item = new Item("Test");
-
-        // Act
-        await sut.SelectItemCommand.ExecuteAsync(item);
-
-        // Assert
-        _navMock.Verify(n => n.GoToAsync($"detail?id={item.Id}"), Times.Once);
-    }
-}
-```
-
-## Mocking Common MAUI Services
-
-| MAUI Service       | Mock Strategy                                    |
-| ------------------- | ------------------------------------------------ |
-| `ISecureStorage`    | `Mock<ISecureStorage>` — stub `GetAsync`/`SetAsync` |
-| `IPreferences`      | `Mock<IPreferences>` — stub `Get`/`Set`/`Remove` |
-| `IConnectivity`     | `Mock<IConnectivity>` — return `NetworkAccess`   |
-| `IGeolocation`      | `Mock<IGeolocation>` — return fixed `Location`   |
-| `IFilePicker`       | `Mock<IFilePicker>` — return `FileResult`        |
-| `IMediaPicker`      | `Mock<IMediaPicker>` — return `FileResult`       |
-| Shell navigation    | Abstract behind `INavigationService`             |
-| `IDispatcher`       | Stub `Dispatch` to invoke action synchronously   |
-
-## Running Tests
-
-```bash
-# Run all tests
-dotnet test
-
-# Run with verbosity
-dotnet test --verbosity normal
-
-# Filter by class or method
-dotnet test --filter "FullyQualifiedName~ItemsViewModelTests"
-
-# Code coverage with coverlet (outputs to TestResults/)
-dotnet test --collect:"XPlat Code Coverage"
-
-# Generate HTML coverage report (requires reportgenerator tool)
-dotnet tool install -g dotnet-reportgenerator-globaltool
-reportgenerator -reports:TestResults/**/coverage.cobertura.xml \
-  -targetdir:TestResults/CoverageReport -reporttypes:Html
-```
-
-## On-Device Testing
-
-For tests requiring real platform APIs (sensors, camera, Bluetooth), use the `xunit.runner.devices` package to run xUnit tests inside a MAUI app on a simulator or physical device. This is separate from `dotnet test` and runs within the app process.
-
 ## Tips
 
-- Keep ViewModels free of `Application.Current`, `Shell.Current` — wrap in injectable services.
-- Use `ObservableCollection<T>` and `[ObservableProperty]` (MVVM Toolkit) for testable state.
-- Assert on ViewModel properties and `CanExecute`, not UI bindings.
-- Use `TaskCompletionSource` to test async waiting flows.
-- Run `dotnet test` in CI to catch regressions early.
+- **No `Application.Current` or `Shell.Current` in ViewModels** — wrap in injectable services
+- **Use `ObservableCollection<T>` and `[ObservableProperty]`** (MVVM Toolkit) for testable state
+- **Assert on ViewModel properties and `CanExecute`**, not UI bindings
+- **Use `TaskCompletionSource`** to test async waiting flows
+- **Run `dotnet test` in CI** to catch regressions early
+- **On-device tests**: Use `xunit.runner.devices` for real platform APIs (sensors, camera, Bluetooth)
+
+## Checklist
+
+- [ ] Test project targets plain `net9.0`/`net10.0` (not platform-specific TFMs)
+- [ ] App project has conditional `OutputType` for test TFM
+- [ ] All MAUI static APIs wrapped behind injectable interfaces
+- [ ] ViewModels tested via properties and commands, not UI bindings
+- [ ] `IDispatcher` mocked to invoke synchronously in tests
+- [ ] `dotnet test` runs green in CI

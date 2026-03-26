@@ -18,186 +18,85 @@ description: >
 
 # Xamarin.Forms → .NET MAUI Migration
 
-Use this skill when migrating a Xamarin.Forms app to .NET MAUI. This covers the
-full migration path from project file conversion through UI and API changes.
+For project templates, namespace tables, API deprecation tables, and reference code, see `references/forms-migration-api.md`.
 
-> **Field-tested advice:** Do not use the .NET Upgrade Assistant. Apply namespace
-> renames, project file updates, and package replacements directly. Build after
-> each batch of changes and use compiler errors to guide the next round of fixes.
+> ⚠️ **Do not use the .NET Upgrade Assistant.** Apply namespace renames, project file updates, and package replacements directly. Build after each batch of changes and use compiler errors to guide the next round of fixes.
 
-## Migration Workflow Overview
+## Migration Workflow
 
-1. Choose project structure (single-project recommended)
-2. Create a new .NET MAUI project
-3. Copy code and resources
-4. Update namespaces (XAML + C# + Essentials)
-5. Fix layout behavior changes
-6. Migrate renderers → handlers
-7. Migrate effects → behaviors
-8. Remove Compatibility package
-9. Update NuGet dependencies
-10. Migrate app data stores
-11. Bootstrap, build, and test iteratively
-12. Verify against .NET 10 deprecated API list
+1. Create new .NET MAUI project (**single-project** — multi-project causes AOT/build errors)
+2. Copy cross-platform code + platform code into `Platforms/<platform>/`
+3. Update namespaces (XAML + C# + Essentials — see `references/forms-migration-api.md`)
+4. Fix layout behavior changes (see below)
+5. Migrate renderers → handlers (not shimmed renderers)
+6. Migrate effects → behaviors
+7. **Remove** `Microsoft.Maui.Controls.Compatibility` package
+8. Update NuGet dependencies
+9. Migrate app data stores
+10. Delete `bin/`/`obj/`/`Resource.designer.cs`, build, test iteratively
+11. Verify against .NET 10 deprecated API list
 
----
+> **Strategy:** Create a new project and copy code into it — don't edit the existing project file in place.
 
-## Step 1 — Choose Project Structure
+## Critical Layout Pitfalls
 
-| Option | Recommendation |
-|--------|---------------|
-| **Single-project** (recommended) | One `.csproj` with `<TargetFrameworks>net8.0-android;net8.0-ios;...</TargetFrameworks>`. Platform code lives in `Platforms/` folders. Avoids AOT/build errors that multi-project can cause. |
-| **Multi-project** | Separate head projects per platform. Only use if you have a strong reason (shared solution with non-MAUI projects). |
+### ⚠️ Default Spacing Changed to Zero
 
-> **Field advice:** Use single-project. Multi-project causes AOT/build errors and you'll lose git history.
-
----
-
-## Step 2 — Create a New .NET MAUI Project
-
-Create a new .NET MAUI project with the same name as your Xamarin.Forms app, then
-copy code into it. This is simpler and less error-prone than editing the existing
-project file in place.
+MAUI zeroes out spacing that Xamarin.Forms set to 6. Your layouts **will break silently**:
 
 ```xml
-<!-- .NET MAUI single-project csproj -->
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFrameworks>net8.0-android;net8.0-ios;net8.0-maccatalyst</TargetFrameworks>
-    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">
-      $(TargetFrameworks);net8.0-windows10.0.19041.0
-    </TargetFrameworks>
-    <OutputType>Exe</OutputType>
-    <UseMaui>true</UseMaui>
-    <SingleProject>true</SingleProject>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-  </PropertyGroup>
-</Project>
-```
+<!-- ❌ Looks fine in Xamarin.Forms, cramped in MAUI -->
+<Grid>...</Grid>
+<StackLayout>...</StackLayout>
 
-> Replace `net8.0` with `net9.0` or `net10.0` as appropriate for your target version.
-> The migration steps are identical across .NET 8, 9, and 10.
-
----
-
-## Step 3 — Copy Code and Resources
-
-1. Copy all cross-platform code from your Xamarin.Forms library project into the
-   new MAUI project (same folder structure).
-2. Copy platform-specific code from each head project into `Platforms/<platform>/`.
-3. Copy custom code from `MainActivity`/`MainApplication` (Android) and
-   `AppDelegate` (iOS) into the MAUI equivalents.
-4. Copy resources (images, fonts, raw assets) into `Resources/`.
-
----
-
-## Step 4 — Update Namespaces
-
-### XAML Namespace Changes
-
-| Xamarin.Forms | .NET MAUI |
-|---------------|-----------|
-| `xmlns="http://xamarin.com/schemas/2014/forms"` | `xmlns="http://schemas.microsoft.com/dotnet/2021/maui"` |
-| `xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"` | *(unchanged)* |
-
-### C# Namespace Changes
-
-| Xamarin.Forms Namespace | .NET MAUI Namespace |
-|------------------------|---------------------|
-| `Xamarin.Forms` | `Microsoft.Maui.Controls` |
-| `Xamarin.Forms.Xaml` | `Microsoft.Maui.Controls.Xaml` |
-| `Xamarin.Forms.PlatformConfiguration` | `Microsoft.Maui.Controls.PlatformConfiguration` |
-| `Xamarin.Forms.PlatformConfiguration.iOSSpecific` | `Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific` |
-| `Xamarin.Forms.PlatformConfiguration.AndroidSpecific` | `Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific` |
-| `Xamarin.Forms.Shapes` | `Microsoft.Maui.Controls.Shapes` |
-| `Xamarin.Forms.StyleSheets` | *(removed — use MAUI styles)* |
-
-### Xamarin.Essentials → .NET MAUI Namespaces
-
-In .NET MAUI, Xamarin.Essentials functionality is built in. Remove the `Xamarin.Essentials`
-NuGet package and update `using` directives:
-
-| Xamarin.Essentials | .NET MAUI Namespace |
-|-------------------|---------------------|
-| `Xamarin.Essentials` (general) | Split across multiple namespaces below |
-| App actions, permissions, version tracking | `Microsoft.Maui.ApplicationModel` |
-| Contacts, email, networking | `Microsoft.Maui.ApplicationModel.Communication` |
-| Battery, sensors, flashlight, haptics | `Microsoft.Maui.Devices` |
-| Media picking, text-to-speech | `Microsoft.Maui.Media` |
-| Clipboard, file sharing | `Microsoft.Maui.ApplicationModel.DataTransfer` |
-| File picking, secure storage, preferences | `Microsoft.Maui.Storage` |
-
----
-
-## Step 5 — Fix Layout Behavior Changes
-
-### Default Value Changes
-
-.NET MAUI zeroes out default spacing/padding that Xamarin.Forms set to non-zero values.
-Add explicit values or use implicit styles to preserve old behavior:
-
-| Property | Xamarin.Forms Default | .NET MAUI Default |
-|----------|----------------------|-------------------|
-| `Grid.ColumnSpacing` | 6 | 0 |
-| `Grid.RowSpacing` | 6 | 0 |
-| `StackLayout.Spacing` | 6 | 0 |
-
-```xml
-<!-- Implicit styles to restore Xamarin.Forms defaults (add to App.xaml) -->
+<!-- ✅ Add explicit values or restore via implicit styles in App.xaml -->
 <Style TargetType="Grid">
     <Setter Property="ColumnSpacing" Value="6"/>
     <Setter Property="RowSpacing" Value="6"/>
 </Style>
-<Style TargetType="StackLayout">
-    <Setter Property="Spacing" Value="6"/>
-</Style>
 ```
 
-> **Field advice:** Specify all layout values explicitly — don't rely on platform defaults. Define them in styles.
+> **Field advice:** Specify all layout values explicitly — don't rely on platform defaults.
 
-### Key Layout Behavior Differences
-
-| Issue | Xamarin.Forms | .NET MAUI | Fix |
-|-------|--------------|-----------|-----|
-| Grid columns/rows | Inferred from XAML | Must be explicitly declared | Add `ColumnDefinitions` and `RowDefinitions` |
-| `*AndExpand` options | Supported on StackLayout | Obsolete — no effect on `HorizontalStackLayout`/`VerticalStackLayout` | Convert to `Grid` with `*` row/column sizes |
-| StackLayout fill | Children could fill stacking direction | Children stack beyond available space | Use `Grid` when children need to fill space |
-| `RelativeLayout` | Built-in | Compatibility namespace only | Replace with `Grid` |
-| `Frame` | Built-in | Replaced by `Border` (Frame still works but measures differently) | Migrate to `Border` |
-| `ScrollView` in StackLayout | Compressed to fit | Expands to full content height (no scroll) | Place `ScrollView` in `Grid` with constrained row |
-| `BoxView` default size | 40×40 | 0×0 | Set explicit `WidthRequest`/`HeightRequest` |
-
-### Converting `*AndExpand` to Grid
+### ⚠️ `*AndExpand` Is Obsolete — No Silent Warning
 
 ```xml
-<!-- BEFORE (Xamarin.Forms) -->
+<!-- ❌ Silently ignored in MAUI — image won't expand -->
 <StackLayout>
     <Label Text="Hello world!"/>
     <Image VerticalOptions="FillAndExpand" Source="dotnetbot.png"/>
 </StackLayout>
 
-<!-- AFTER (.NET MAUI) -->
+<!-- ✅ Convert to Grid with star sizing -->
 <Grid RowDefinitions="Auto, *">
     <Label Text="Hello world!"/>
     <Image Grid.Row="1" Source="dotnetbot.png"/>
 </Grid>
 ```
 
-> **Field advice:** Flatten layout trees. Replace nested hierarchies with single Grid layouts. Avoid deep nesting.
+> **Field advice:** Flatten layout trees. Replace nested hierarchies with single Grid layouts.
 
----
+### ⚠️ ScrollView in StackLayout Doesn't Scroll
 
-## Step 6 — Migrate Renderers to Handlers
+ScrollView inside StackLayout expands to full content height (no scroll). Place `ScrollView` in a `Grid` with a constrained row instead.
 
-> **Field advice:** Migrate all renderers to handlers — don't use shimmed renderers. Extend existing mappers when possible.
+### Other Layout Traps
 
-### Option A — Customize Existing Handlers (Preferred)
+| Issue | Fix |
+|-------|-----|
+| Grid columns/rows not declared → layout broken | Always add explicit `ColumnDefinitions`/`RowDefinitions` |
+| `Frame` measures differently | Migrate to `Border` with `StrokeShape` |
+| `BoxView` invisible (default 0×0 in MAUI) | Set explicit `WidthRequest`/`HeightRequest` |
+| `RelativeLayout` | Replace with `Grid` (compatibility namespace only) |
 
-Use mapper methods to modify existing control behavior without a full handler:
+## Renderer → Handler Migration
+
+> ⚠️ **Migrate all renderers to handlers. Do NOT use shimmed renderers** — they create parent wrapper views that hurt performance.
+
+**Preferred: Customize existing handlers with mapper methods:**
 
 ```csharp
-// In MauiProgram.cs
+// ✅ Extend existing handler — no new class needed
 Microsoft.Maui.Handlers.EntryHandler.Mapper.AppendToMapping("NoBorder", (handler, view) =>
 {
 #if ANDROID
@@ -208,162 +107,33 @@ Microsoft.Maui.Handlers.EntryHandler.Mapper.AppendToMapping("NoBorder", (handler
 });
 ```
 
-| Mapper Method | When it runs |
-|---------------|-------------|
-| `PrependToMapping` | Before default mapper |
-| `ModifyMapping` | Replaces default mapper |
-| `AppendToMapping` | After default mapper |
+For completely new native views, create a full handler (see **maui-custom-handlers** skill).
 
-### Option B — Full Handler Migration
+## Effects → Behaviors
 
-For renderers that require a completely new native view, migrate to a full handler:
-
-1. Create a cross-platform control class (extends `View`)
-2. Create a `partial` handler class with `PropertyMapper`
-3. Create platform-specific partial classes with `CreatePlatformView()`
-4. Register with `ConfigureMauiHandlers` in `MauiProgram.cs`
-
-> For detailed handler creation guidance, use the **maui-custom-handlers** skill.
-
-### Shimmed Renderers (Fallback Only)
-
-If you must keep a renderer temporarily, .NET MAUI provides shims for renderers
-deriving from `FrameRenderer`, `ListViewRenderer`, `ShellRenderer`,
-`TableViewRenderer`, and `VisualElementRenderer`:
-
-1. Move code to `Platforms/<platform>/` folders
-2. Change `Xamarin.Forms.*` namespaces to `Microsoft.Maui.*`
-3. Remove `[assembly: ExportRenderer(...)]` attributes
-4. Register with `ConfigureMauiHandlers` / `AddHandler`
-
-> **Warning:** Shimmed renderers are a migration convenience, not a long-term solution.
-> They create parent wrapper views that hurt performance.
-
----
-
-## Step 7 — Migrate Effects to Behaviors
-
-> **Field advice:** Effects are now Behaviors — this requires redesign, not just renaming.
-
-Effects can be migrated to .NET MAUI but require changes:
-
-1. Remove `ResolutionGroupNameAttribute` and `ExportEffectAttribute`
-2. Remove `Xamarin.Forms` and `Xamarin.Forms.Platform.*` using directives
-3. Combine `RoutingEffect` + `PlatformEffect` implementations into a single file
-   with conditional compilation
-4. Register with `ConfigureEffects` in `MauiProgram.cs`
-
-```csharp
-// MauiProgram.cs
-builder.ConfigureEffects(effects =>
-{
-    effects.Add<FocusRoutingEffect, FocusPlatformEffect>();
-});
-```
+> ⚠️ **Effects are now Behaviors — this requires redesign, not just renaming.**
 
 For new development, prefer behaviors or handler mapper customizations over effects.
 
----
+## ⚠️ Do NOT Use the Compatibility Package
 
-## Step 8 — Do NOT Use the Compatibility Package
+`Microsoft.Maui.Controls.Compatibility` causes cascading incompatibilities. Remove it and rebuild layouts natively.
 
-> **Field advice:** `Microsoft.Maui.Controls.Compatibility` causes cascading incompatibilities. Remove it and rebuild layouts natively.
-
----
-
-## Step 9 — Update NuGet Dependencies
-
-| Compatible Frameworks | Incompatible Frameworks |
-|----------------------|------------------------|
-| `net8.0-android`, `monoandroid`, `monoandroidXX.X` | |
-| `net8.0-ios` | `monotouch`, `xamarinios`, `xamarinios10` |
-| `net8.0-macos` | `monomac`, `xamarinmac`, `xamarinmac20` |
-| `net8.0-tvos` | `xamarintvos` |
-
-.NET Standard libraries without incompatible framework dependencies remain compatible.
-
-If no .NET-compatible version exists:
-1. Recompile the package with .NET TFMs (if you own it)
-2. Look for a preview .NET version
-3. Replace with a .NET-compatible alternative
-
-### Retired Dependencies
+## Retired Dependencies
 
 - **App Center** is retired → Replace with Sentry, Azure Monitor, or similar
 - **Visual Studio for Mac** is retired → Use VS Code or Rider
 
----
+## Android-Specific Warnings
 
-## Step 10 — Migrate App Data
-
-| Data Store | Migration Guide |
-|-----------|----------------|
-| `Application.Properties` | Migrate to `Preferences` (`Microsoft.Maui.Storage`) |
-| Secure Storage | Migrate from `Xamarin.Essentials.SecureStorage` to `Microsoft.Maui.Storage.SecureStorage` |
-| Version Tracking | Migrate from `Xamarin.Essentials.VersionTracking` to `Microsoft.Maui.ApplicationModel.VersionTracking` |
-| SkiaSharp | Update to SkiaSharp 2.88+ with `SkiaSharp.Views.Maui` |
-
----
-
-## Step 11 — Bootstrap and Test
-
-### Entry Point Changes
-
-Replace the Xamarin.Forms `App` class initialization with MAUI's `MauiProgram`:
-
-```csharp
-// MauiProgram.cs
-public static class MauiProgram
-{
-    public static MauiApp CreateMauiApp()
-    {
-        var builder = MauiApp.CreateBuilder();
-        builder
-            .UseMauiApp<App>()
-            .ConfigureFonts(fonts =>
-            {
-                fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
-            });
-        return builder.Build();
-    }
-}
-```
-
-### Build and Fix
-
-1. Delete all `bin/` and `obj/` folders
-2. Delete `Resource.designer.cs` (Android)
-3. Build and fix compiler errors iteratively
-4. Profile early — do not assume MAUI is automatically faster
-
-> **Field advice:** Build after each batch of changes and use compiler errors to guide fixes.
-
----
+- Android migration is **significantly harder** than iOS — expect more UI bugs
+- OEM-specific rendering differences not reproducible on emulators — **test on physical devices**
+- Shadow rendering varies across OEMs/API levels — implement in platform-specific handler code
+- Handler-level property changes don't auto-update on theme switch — manually handle theme changes
 
 ## .NET 10 API Currency Warning
 
-When migrating to .NET MAUI targeting .NET 10, avoid these MAUI APIs that are
-themselves deprecated or obsolete. Use the **maui-current-apis** skill for the
-full list.
-
-| Avoid in .NET 10 | Use Instead |
-|-------------------|-------------|
-| `ListView`, `TableView` | `CollectionView` |
-| `Frame` | `Border` with `StrokeShape` |
-| `Device.RuntimePlatform` | `DeviceInfo.Platform` |
-| `Device.BeginInvokeOnMainThread()` | `MainThread.BeginInvokeOnMainThread()` |
-| `Device.OpenUri()` | `Launcher.OpenAsync()` |
-| `DependencyService` | Constructor injection via `builder.Services` |
-| `MessagingCenter` | `WeakReferenceMessenger` (CommunityToolkit.Mvvm) |
-| `DisplayAlert()` / `DisplayActionSheet()` | `DisplayAlertAsync()` / `DisplayActionSheetAsync()` |
-| `FadeTo()`, `RotateTo()`, etc. | `FadeToAsync()`, `RotateToAsync()`, etc. |
-| `Color.FromHex()` | `Color.FromArgb()` |
-| `Page.IsBusy` | `ActivityIndicator` |
-
-> Migration is the perfect time to skip deprecated APIs entirely. Don't migrate
-> Xamarin.Forms code to a MAUI API that's already on its way out.
-
----
+Migration is the perfect time to skip deprecated APIs entirely. Don't migrate Xamarin.Forms code to a MAUI API that's already on its way out. See the full deprecated API table in `references/forms-migration-api.md` and run the **maui-current-apis** skill.
 
 ## Common Troubleshooting
 
@@ -371,44 +141,27 @@ full list.
 |-------|-----|
 | `Xamarin.*` namespace doesn't exist | Update to `Microsoft.Maui.*` equivalent |
 | CollectionView doesn't scroll | Place in Grid (not StackLayout) to constrain size |
-| Pop-up under page on iOS | Use `DisplayAlert`/`DisplayActionSheet` from the `ContentPage` |
-| BoxView not visible | Set `WidthRequest` and `HeightRequest` (default is 0×0 in MAUI) |
-| Missing padding/margin/spacing | Add explicit values or implicit styles for old defaults |
-| Custom layout broken | Rewrite using MAUI layout APIs |
-| Custom renderer broken | Migrate to handler (see Step 6) |
-| Effect broken | Migrate to MAUI effect registration (see Step 7) |
+| Pop-up under page on iOS | Use `DisplayAlert` from the `ContentPage` |
+| Missing padding/margin/spacing | Add explicit values or implicit styles |
+| Custom renderer broken | Migrate to handler |
 | SkiaSharp broken | Update to `SkiaSharp.Views.Maui` package |
-| Can't access App.Properties data | Migrate to Preferences |
-
----
-
-## Android-Specific Warnings
-
-- Android migration is **significantly harder** than iOS. Expect more UI bugs.
-- Android has OEM-specific rendering differences not reproducible on emulators.
-  **Test on physical devices.**
-- Shadow rendering varies across Android OEMs and API levels. Implement shadows
-  in platform-specific handler code.
-- Handler-level property changes (e.g., colors) do not auto-update on theme switch.
-  Manually handle theme changes inside custom handlers.
-
----
+| Can't access App.Properties data | Migrate to `Preferences` |
 
 ## Quick Checklist
 
-1. ☐ Created new .NET MAUI project (single-project preferred)
+1. ☐ Created new .NET MAUI project (single-project)
 2. ☐ Copied cross-platform and platform code
 3. ☐ Updated XAML namespace to `http://schemas.microsoft.com/dotnet/2021/maui`
 4. ☐ Replaced `Xamarin.Forms.*` → `Microsoft.Maui.*` namespaces
 5. ☐ Replaced `Xamarin.Essentials` → split MAUI namespaces
 6. ☐ Added explicit Grid `ColumnDefinitions`/`RowDefinitions`
 7. ☐ Replaced `*AndExpand` with Grid layouts
-8. ☐ Migrated renderers to handlers (not shimmed renderers)
-9. ☐ Migrated effects to behaviors or MAUI effects
-10. ☐ Removed `Microsoft.Maui.Controls.Compatibility` package
-11. ☐ Updated NuGet dependencies for .NET compatibility
-12. ☐ Migrated App.Properties, SecureStorage, VersionTracking data
-13. ☐ Added explicit spacing/padding values (MAUI defaults to 0)
+8. ☐ Added explicit spacing/padding values (MAUI defaults to 0)
+9. ☐ Migrated renderers to handlers (not shimmed renderers)
+10. ☐ Migrated effects to behaviors or MAUI effects
+11. ☐ Removed `Microsoft.Maui.Controls.Compatibility` package
+12. ☐ Updated NuGet dependencies for .NET compatibility
+13. ☐ Migrated App.Properties, SecureStorage, VersionTracking data
 14. ☐ Deleted `bin/`, `obj/`, and `Resource.designer.cs`
 15. ☐ Tested on physical Android device
 16. ☐ Profiled performance
