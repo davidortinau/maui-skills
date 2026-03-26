@@ -11,52 +11,110 @@ description: >
   camera/photo permissions (use maui-media-picker), or notification permissions (use maui-local-notifications).
 ---
 
-# .NET MAUI Permissions
+# .NET MAUI Permissions — Gotchas & Best Practices
 
-## Core API
+## Critical Anti-Patterns
+
+### 1. Requesting without checking first
 
 ```csharp
-using Microsoft.Maui.ApplicationModel;
+// ❌ Shows prompt even if already granted
+var status = await Permissions.RequestAsync<Permissions.Camera>();
 
-// Check current status
-PermissionStatus status = await Permissions.CheckStatusAsync<Permissions.Camera>();
-
-// Request permission
-status = await Permissions.RequestAsync<Permissions.Camera>();
-
-// Android: check if rationale should be shown after prior denial
-bool showRationale = Permissions.ShouldShowRationale<Permissions.Camera>();
+// ✅ Check first — avoids unnecessary prompts
+var status = await Permissions.CheckStatusAsync<Permissions.Camera>();
+if (status != PermissionStatus.Granted)
+    status = await Permissions.RequestAsync<Permissions.Camera>();
 ```
 
-## PermissionStatus Enum
+### 2. Calling permissions in a constructor
 
-| Value        | Meaning                                                |
-|--------------|--------------------------------------------------------|
-| `Unknown`    | Status unknown or not supported on platform            |
-| `Denied`     | User denied the permission                             |
-| `Disabled`   | Feature is disabled on the device                      |
-| `Granted`    | User granted permission                                |
-| `Restricted` | Permission restricted by policy (iOS parental, etc.)   |
-| `Limited`    | Partial access granted (iOS limited photo access)      |
+Permission APIs are async and require a UI context. Constructors can't await.
+
+```csharp
+// ❌ Blocks the UI thread or throws
+public MyViewModel()
+{
+    var status = Permissions.RequestAsync<Permissions.Camera>().Result;
+}
+
+// ✅ Use OnAppearing, a command, or async initialization
+protected override async void OnAppearing()
+{
+    await CheckAndRequestPermissionAsync<Permissions.Camera>();
+}
+```
+
+### 3. Ignoring Denied and Restricted status
+
+```csharp
+// ❌ Only checks for Granted — misses edge cases
+if (status == PermissionStatus.Granted) { /* proceed */ }
+
+// ✅ Handle all relevant statuses
+switch (status)
+{
+    case PermissionStatus.Granted: /* proceed */ break;
+    case PermissionStatus.Limited: /* iOS partial access */ break;
+    case PermissionStatus.Denied:
+    case PermissionStatus.Restricted:
+        await ShowSettingsPromptAsync(); break;
+}
+```
+
+## Platform Pitfalls
+
+### ⚠️ iOS: One-shot permission dialog
+
+iOS shows the system permission dialog **only once per permission, ever**. After denial, `RequestAsync` returns `Denied` immediately without showing UI. You must guide the user to **Settings → App → Permission**.
+
+### ⚠️ Android: ShouldShowRationale timing
+
+`ShouldShowRationale` returns `true` only **after** a prior denial (but not after "Don't ask again"). Use it to show explanatory UI before re-requesting:
+
+```csharp
+if (Permissions.ShouldShowRationale<Permissions.Camera>())
+{
+    await Shell.Current.DisplayAlert("Permission needed",
+        "Camera access is required to scan barcodes.", "OK");
+}
+status = await Permissions.RequestAsync<Permissions.Camera>();
+```
+
+### ⚠️ Android API 33+: StorageRead/StorageWrite are dead
+
+On Android 13+, `StorageRead` and `StorageWrite` always return `Granted` (scoped storage makes them meaningless). Use granular media permissions instead:
+
+```csharp
+// ❌ Always returns Granted on API 33+ — gives false confidence
+await Permissions.RequestAsync<Permissions.StorageRead>();
+
+// ✅ Use the specific media permission
+await Permissions.RequestAsync<Permissions.Photos>();       // photo access
+await Permissions.RequestAsync<Permissions.Media>();         // audio/video
+```
+
+### ⚠️ Windows: Most permissions always return Granted
+
+Windows doesn't have runtime permission dialogs for most features. Declare capabilities in `Package.appxmanifest` instead.
 
 ## Always-Check-Before-Request Pattern
 
+The recommended pattern handles iOS one-shot and Android rationale:
+
 ```csharp
-public async Task<PermissionStatus> CheckAndRequestPermissionAsync<T>() where T : Permissions.BasePermission, new()
+public async Task<PermissionStatus> CheckAndRequestPermissionAsync<T>()
+    where T : Permissions.BasePermission, new()
 {
     var status = await Permissions.CheckStatusAsync<T>();
     if (status == PermissionStatus.Granted)
         return status;
 
     if (status == PermissionStatus.Denied && DeviceInfo.Platform == DevicePlatform.iOS)
-    {
-        // iOS only allows one request; after denial user must go to Settings
-        return status;
-    }
+        return status; // iOS won't show dialog again
 
     if (Permissions.ShouldShowRationale<T>())
     {
-        // Show UI explaining why the permission is needed before re-requesting
         await Shell.Current.DisplayAlert("Permission needed",
             "This feature requires the requested permission.", "OK");
     }
@@ -65,106 +123,12 @@ public async Task<PermissionStatus> CheckAndRequestPermissionAsync<T>() where T 
 }
 ```
 
-## Available Permissions
+## Checklist
 
-`Battery`, `Bluetooth`, `CalendarRead`, `CalendarWrite`, `Camera`,
-`ContactsRead`, `ContactsWrite`, `Flashlight`, `LocationWhenInUse`,
-`LocationAlways`, `Media`, `Microphone`, `NearbyWifiDevices`,
-`NetworkState`, `Phone`, `Photos`, `PhotosAddOnly`, `PhotosReadWrite`,
-`PostNotifications`, `Reminders`, `Sensors`, `Sms`, `Speech`,
-`StorageRead`, `StorageWrite`, `Vibrate`
-
-Access via `Permissions.<Name>`, e.g. `Permissions.CheckStatusAsync<Permissions.LocationWhenInUse>()`.
-
-## Custom Permissions
-
-Extend `BasePlatformPermission` and override platform-specific required permissions:
-
-```csharp
-public class ReadExternalStoragePermission : Permissions.BasePlatformPermission
-{
-#if ANDROID
-    public override (string androidPermission, bool isRuntime)[] RequiredPermissions =>
-        new (string, bool)[]
-        {
-            ("android.permission.READ_EXTERNAL_STORAGE", true)
-        };
-#endif
-}
-
-// Usage
-var status = await Permissions.RequestAsync<ReadExternalStoragePermission>();
-```
-
-## Platform Notes
-
-### Android
-- Permission requests show a system dialog; `ShouldShowRationale` returns `true`
-  after the user has previously denied (but not "Don't ask again").
-- API 33+ (Android 13): `StorageRead` and `StorageWrite` always return `Granted`
-  because scoped storage removes the need for broad storage permissions.
-  Use `Media`, `Photos`, or `PhotosReadWrite` for media access instead.
-- Declare permissions in `Platforms/Android/AndroidManifest.xml`:
-  ```xml
-  <uses-permission android:name="android.permission.CAMERA" />
-  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-  ```
-
-### iOS
-- The system permission dialog is shown **only once**. If the user denies,
-  subsequent `RequestAsync` calls return `Denied` immediately.
-  Guide users to **Settings → App → Permission** to re-enable.
-- Declare usage descriptions in `Platforms/iOS/Info.plist`:
-  ```xml
-  <key>NSCameraUsageDescription</key>
-  <string>This app needs camera access to take photos.</string>
-  <key>NSLocationWhenInUseUsageDescription</key>
-  <string>This app needs your location for nearby search.</string>
-  ```
-
-### Windows
-- Most permissions return `Granted` or `Unknown`. Declare capabilities in
-  `Platforms/Windows/Package.appxmanifest` under `<Capabilities>`.
-
-### Mac Catalyst
-- Follows iOS patterns. Add usage descriptions to `Info.plist` and
-  entitlements to `Entitlements.plist` as needed.
-
-## DI-Friendly Permission Service
-
-```csharp
-public interface IPermissionService
-{
-    Task<PermissionStatus> CheckAndRequestAsync<T>() where T : Permissions.BasePermission, new();
-}
-
-public class PermissionService : IPermissionService
-{
-    public async Task<PermissionStatus> CheckAndRequestAsync<T>() where T : Permissions.BasePermission, new()
-    {
-        var status = await Permissions.CheckStatusAsync<T>();
-        if (status == PermissionStatus.Granted)
-            return status;
-
-        if (Permissions.ShouldShowRationale<T>())
-        {
-            await Shell.Current.DisplayAlert("Permission required",
-                "Please grant the requested permission to use this feature.", "OK");
-        }
-
-        return await Permissions.RequestAsync<T>();
-    }
-}
-
-// Registration
-builder.Services.AddSingleton<IPermissionService, PermissionService>();
-```
-
-## Key Rules
-
-1. **Always call `CheckStatusAsync` before `RequestAsync`** — avoids unnecessary prompts.
-2. **Never call permission APIs from a constructor** — use `OnAppearing` or a command.
-3. **Handle every `PermissionStatus` value** — especially `Denied` and `Restricted`.
-4. **Android**: use `ShouldShowRationale` to show explanatory UI before re-requesting.
-5. **iOS**: plan for one-shot request; provide Settings navigation for denied permissions.
-6. **Scoped storage (API 33+)**: stop requesting `StorageRead`/`StorageWrite`; use media permissions.
+- [ ] `CheckStatusAsync` called before every `RequestAsync`
+- [ ] No permission calls in constructors — use `OnAppearing` or commands
+- [ ] All `PermissionStatus` values handled (`Denied`, `Restricted`, `Limited`)
+- [ ] Android: `ShouldShowRationale` shown before re-requesting
+- [ ] iOS: Settings navigation provided for denied permissions
+- [ ] Android API 33+: using `Photos`/`Media` instead of `StorageRead`/`StorageWrite`
+- [ ] Manifest/plist declarations match runtime permission requests

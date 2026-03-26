@@ -12,183 +12,123 @@ description: >
   permission requests (use maui-permissions), or dependency injection patterns (use maui-dependency-injection).
 ---
 
-# Platform Invoke in .NET MAUI
+# Platform Invoke — Gotchas & Best Practices
 
-Two approaches exist for invoking platform-specific APIs from shared code.
+## Decision Framework
 
----
+| Scenario | Approach |
+|---|---|
+| 1–5 lines, one-off check | `#if ANDROID` conditional compilation |
+| Service with logic, testable | Partial classes in `Platforms/` folders |
+| Swappable implementations, mocking | Interface + DI registration |
+| Team prefers `*.android.cs` naming | Custom file patterns in `.csproj` |
 
-## 1. Conditional Compilation
+**Default choice: partial classes + interface + DI.** Only use `#if` for trivial inline checks.
 
-Use preprocessor directives for small, inline platform code:
+## Common Mistakes
+
+### 1. Overusing `#if` directives
 
 ```csharp
+// ❌ Complex logic buried in #if blocks — untestable, hard to read
+public async Task<bool> CheckConnectivity()
+{
+#if ANDROID
+    // 30 lines of Android networking code...
+#elif IOS
+    // 25 lines of iOS networking code...
+#endif
+}
+
+// ✅ Use partial classes — each platform file is clean and testable
+// Services/ConnectivityService.cs (shared)
+public partial class ConnectivityService
+{
+    public partial Task<bool> CheckConnectivityAsync();
+}
+// Platforms/Android/Services/ConnectivityService.cs
+public partial class ConnectivityService
+{
+    public partial Task<bool> CheckConnectivityAsync() { /* Android impl */ }
+}
+```
+
+### 2. Mismatched namespaces in partial classes
+
+All partial class files **must** use the same namespace, or they become separate classes.
+
+```csharp
+// ❌ Different namespaces — creates TWO unrelated classes
+// Services/MyService.cs
+namespace MyApp.Services;
+public partial class MyService { }
+
+// Platforms/Android/MyService.cs
+namespace MyApp.Platforms.Android;  // WRONG!
+public partial class MyService { }
+
+// ✅ Same namespace everywhere
+namespace MyApp.Services;
+public partial class MyService { }
+```
+
+### 3. Depending on concrete classes in shared code
+
+```csharp
+// ❌ Shared code depends on concrete platform type — can't mock in tests
+public class MyViewModel
+{
+    readonly DeviceOrientationService _service = new();
+}
+
+// ✅ Depend on interface — enables unit testing and swapping
+public class MyViewModel
+{
+    readonly IDeviceOrientationService _service;
+    public MyViewModel(IDeviceOrientationService service) => _service = service;
+}
+```
+
+### 4. Forgetting the `#else` fallback
+
+```csharp
+// ❌ Fails compilation on unsupported platforms
 public string GetDeviceName()
 {
 #if ANDROID
     return Android.OS.Build.Model;
-#elif IOS || MACCATALYST
+#elif IOS
     return UIKit.UIDevice.CurrentDevice.Name;
-#elif WINDOWS
-    return Windows.Security.ExchangeActiveSyncProvisioning
-        .EasClientDeviceInformation().FriendlyName;
+#endif  // No return for Windows or other platforms!
+}
+
+// ✅ Always include a fallback
 #else
     return "Unknown";
 #endif
-}
 ```
 
-Best for: one-off calls, quick checks, small blocks. Avoid for complex logic—use partial classes instead.
+## Platform Pitfalls
 
----
+### ⚠️ Android: Platform.CurrentActivity can be null
 
-## 2. Partial Classes (Preferred)
+`Platform.CurrentActivity` is `null` before `OnCreate` completes or when the app is in the background. Always null-check or throw a clear exception.
 
-Split a service into a cross-platform definition and per-platform implementations.
+### ⚠️ MSBuild auto-includes `Platforms/{Platform}/` files
 
-### Cross-platform definition
+Files under `Platforms/Android/` are only compiled for Android — no `#if` needed.
+But if you put platform code in a shared folder (e.g., `Services/`), you **must** use `#if` or conditional `<Compile>` items.
 
-`Services/DeviceOrientationService.cs`:
+### ⚠️ Custom file patterns need explicit MSBuild conditions
 
-```csharp
-namespace MyApp.Services;
+If using `*.android.cs` naming, files won't auto-include. Add `<Compile>` items with platform conditions in your `.csproj`.
 
-public partial class DeviceOrientationService
-{
-    public partial DeviceOrientation GetOrientation();
-}
+## Checklist
 
-public enum DeviceOrientation
-{
-    Undefined, Portrait, Landscape
-}
-```
-
-### Platform implementations
-
-`Platforms/Android/Services/DeviceOrientationService.cs`:
-
-```csharp
-namespace MyApp.Services;
-
-public partial class DeviceOrientationService
-{
-    public partial DeviceOrientation GetOrientation()
-    {
-        var activity = Platform.CurrentActivity
-            ?? throw new InvalidOperationException("No current activity.");
-        var rotation = activity.WindowManager?.DefaultDisplay?.Rotation;
-        return rotation is SurfaceOrientation.Rotation90
-                        or SurfaceOrientation.Rotation270
-            ? DeviceOrientation.Landscape
-            : DeviceOrientation.Portrait;
-    }
-}
-```
-
-`Platforms/iOS/Services/DeviceOrientationService.cs`:
-
-```csharp
-namespace MyApp.Services;
-
-public partial class DeviceOrientationService
-{
-    public partial DeviceOrientation GetOrientation()
-    {
-        var orientation = UIKit.UIDevice.CurrentDevice.Orientation;
-        return orientation is UIKit.UIDeviceOrientation.LandscapeLeft
-                           or UIKit.UIDeviceOrientation.LandscapeRight
-            ? DeviceOrientation.Landscape
-            : DeviceOrientation.Portrait;
-    }
-}
-```
-
-### Key rules
-
-- **Same namespace** across all partial files.
-- The build system auto-includes only the file matching the target platform from `Platforms/{Platform}/`.
-- No `#if` needed—MSBuild handles it.
-
----
-
-## Multi-Targeting Configuration
-
-The default `.csproj` already multi-targets. To add custom file-based patterns:
-
-```xml
-<!-- Include files matching *.android.cs only for Android -->
-<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
-  <Compile Include="**\*.android.cs" />
-</ItemGroup>
-```
-
-You can also use folder-based conventions beyond `Platforms/`:
-
-```xml
-<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
-  <Compile Include="iOS\**\*.cs" />
-</ItemGroup>
-```
-
----
-
-## Dependency Injection Registration
-
-Register platform-specific implementations in `MauiProgram.cs`:
-
-```csharp
-public static MauiApp CreateMauiApp()
-{
-    var builder = MauiApp.CreateBuilder();
-    builder.UseMauiApp<App>();
-
-    // Interface-based (recommended for testability)
-    builder.Services.AddSingleton<IDeviceOrientationService, DeviceOrientationService>();
-
-    // Platform-specific registrations when implementations differ by type
-#if ANDROID
-    builder.Services.AddSingleton<IPlatformNotifier, AndroidNotifier>();
-#elif IOS || MACCATALYST
-    builder.Services.AddSingleton<IPlatformNotifier, AppleNotifier>();
-#elif WINDOWS
-    builder.Services.AddSingleton<IPlatformNotifier, WindowsNotifier>();
-#endif
-
-    return builder.Build();
-}
-```
-
-**Prefer interfaces** (`IDeviceOrientationService`) so shared code depends on abstractions, enabling unit testing with mocks.
-
----
-
-## Android Java Interop Basics
-
-Access Android APIs directly via C# bindings in the `Android.*` namespaces:
-
-```csharp
-// Get a system service
-var connectivityManager = (Android.Net.ConnectivityManager)
-    Platform.CurrentActivity!
-        .GetSystemService(Android.Content.Context.ConnectivityService)!;
-
-// Check network
-var network = connectivityManager.ActiveNetwork;
-var capabilities = connectivityManager.GetNetworkCapabilities(network);
-bool hasWifi = capabilities?.HasTransport(
-    Android.Net.TransportType.Wifi) ?? false;
-```
-
-For APIs without existing bindings, use Java Native Interface via `Java.Interop` or create an Android Binding Library.
-
----
-
-## Quick Reference
-
-| Approach | When to use |
-|---|---|
-| `#if ANDROID` | Small inline checks, 1–5 lines |
-| Partial classes | Services, complex logic, testable code |
-| Interface + DI | Swappable implementations, unit testing |
-| Custom file patterns | Teams preferring `*.android.cs` naming |
+- [ ] Partial classes share the **same namespace** across all files
+- [ ] Complex platform code uses partial classes, not `#if` blocks
+- [ ] Shared code depends on **interfaces**, not concrete implementations
+- [ ] Interfaces registered in DI in `MauiProgram.cs`
+- [ ] `#if` blocks include `#else` fallback for unsupported platforms
+- [ ] `Platform.CurrentActivity` null-checked before use (Android)
+- [ ] Custom file patterns (if used) have MSBuild `<Compile>` conditions

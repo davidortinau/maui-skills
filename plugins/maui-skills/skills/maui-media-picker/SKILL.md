@@ -9,164 +9,115 @@ description: >-
   image display or optimization (use maui-performance), or camera streaming (use maui-platform-invoke).
 ---
 
-# .NET MAUI Media Picker Skill
+# .NET MAUI Media Picker — Gotchas & Best Practices
 
-## Core API
+## Common Mistakes
 
-Use `MediaPicker.Default` to pick or capture photos and videos. All methods must run on the **UI thread**.
+### 1. Forgetting to check for cancellation
 
-### Single-select methods (all .NET versions)
-
-| Method | Purpose |
-|---|---|
-| `MediaPicker.Default.PickPhotoAsync()` | Pick one photo from gallery |
-| `MediaPicker.Default.PickVideoAsync()` | Pick one video from gallery |
-| `MediaPicker.Default.CapturePhotoAsync()` | Capture a photo with the camera |
-| `MediaPicker.Default.CaptureVideoAsync()` | Capture a video with the camera |
-
-All return `Task<FileResult?>`. A **null** result means the user cancelled.
-
-### Multi-select methods (.NET 10+)
-
-| Method | Purpose |
-|---|---|
-| `MediaPicker.Default.PickPhotosAsync()` | Pick multiple photos |
-| `MediaPicker.Default.PickVideosAsync()` | Pick multiple videos |
-
-These return `Task<IEnumerable<FileResult>>`. An **empty list** means the user cancelled.
-
-## MediaPickerOptions (.NET 10+)
-
-Pass `MediaPickerOptions` to any pick/capture method to control behavior:
+Single-select returns `null`, multi-select returns an empty list. Not checking causes `NullReferenceException`.
 
 ```csharp
-var options = new MediaPickerOptions
-{
-    Title = "Select photos",        // Picker dialog title
-    SelectionLimit = 5,             // Max items (0 = unlimited; multi-select only)
-    MaximumWidth = 1024,            // Resize max width in pixels
-    MaximumHeight = 1024,           // Resize max height in pixels
-    CompressionQuality = 80,       // JPEG quality 0–100
-    RotateImage = true,             // Auto-rotate per EXIF
-    PreserveMetaData = true         // Keep EXIF/metadata
-};
-
-var photos = await MediaPicker.Default.PickPhotosAsync(options);
-```
-
-> **Platform note:** Android and Windows may not enforce `SelectionLimit`. Always validate the count in your code.
-
-## FileResult usage
-
-```csharp
+// ❌ Crashes when user cancels
 var photo = await MediaPicker.Default.PickPhotoAsync();
-if (photo is null)
-    return; // user cancelled
-
-// Read the stream
 using var stream = await photo.OpenReadAsync();
 
-// Useful properties
-string fullPath    = photo.FullPath;
-string fileName    = photo.FileName;
-string contentType = photo.ContentType;
+// ✅ Always check for null / empty
+var photo = await MediaPicker.Default.PickPhotoAsync();
+if (photo is null) return;
+using var stream = await photo.OpenReadAsync();
 ```
 
-### Save to app storage
+### 2. Calling from a background thread
+
+All `MediaPicker` methods **must** run on the UI thread or they throw.
 
 ```csharp
-async Task<string> SaveToAppDataAsync(FileResult fileResult)
-{
-    var targetPath = Path.Combine(FileSystem.AppDataDirectory, fileResult.FileName);
-    using var sourceStream = await fileResult.OpenReadAsync();
-    using var targetStream = File.OpenWrite(targetPath);
-    await sourceStream.CopyToAsync(targetStream);
-    return targetPath;
-}
+// ❌ Will throw on some platforms
+await Task.Run(async () => await MediaPicker.Default.PickPhotoAsync());
+
+// ✅ Call directly from a command or event handler on the UI thread
+var photo = await MediaPicker.Default.PickPhotoAsync();
 ```
 
-## Platform permissions
+### 3. Not checking IsCaptureSupported
 
-### Android
-
-Add to `Platforms/Android/AndroidManifest.xml`:
-
-```xml
-<!-- Camera capture -->
-<uses-permission android:name="android.permission.CAMERA" />
-
-<!-- Storage: API ≤ 32 (Android 12 and below) -->
-<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
-                 android:maxSdkVersion="32" />
-<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-                 android:maxSdkVersion="32" />
-
-<!-- Storage: API ≥ 33 (Android 13+) -->
-<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-```
-
-Also add inside `<application>`:
-
-```xml
-<queries>
-    <intent>
-        <action android:name="android.media.action.IMAGE_CAPTURE" />
-    </intent>
-</queries>
-```
-
-### iOS / Mac Catalyst
-
-Add to `Platforms/iOS/Info.plist` (and `Platforms/MacCatalyst/Info.plist`):
-
-```xml
-<key>NSCameraUsageDescription</key>
-<string>This app needs camera access to take photos</string>
-<key>NSMicrophoneUsageDescription</key>
-<string>This app needs microphone access to record video</string>
-<key>NSPhotoLibraryUsageDescription</key>
-<string>This app needs photo library access to pick media</string>
-<key>NSPhotoLibraryAddUsageDescription</key>
-<string>This app needs permission to save photos</string>
-```
-
-### Windows
-
-No additional permissions required.
-
-## Check availability before capture
+Devices without cameras (emulators, some tablets) will throw if you call capture methods.
 
 ```csharp
+// ❌ Crashes on devices without a camera
+var photo = await MediaPicker.Default.CapturePhotoAsync();
+
+// ✅ Guard with capability check
 if (MediaPicker.Default.IsCaptureSupported)
 {
     var photo = await MediaPicker.Default.CapturePhotoAsync();
-    // ...
 }
 ```
 
-## Multi-select example (.NET 10+)
+### 4. Not disposing streams
+
+`OpenReadAsync()` returns a stream that must be disposed.
 
 ```csharp
-var options = new MediaPickerOptions { SelectionLimit = 10 };
+// ❌ Leaks the stream
+var stream = await photo.OpenReadAsync();
+var bytes = ReadAllBytes(stream);
+
+// ✅ Dispose with using
+using var stream = await photo.OpenReadAsync();
+```
+
+## Platform Pitfalls
+
+### ⚠️ SelectionLimit is not enforced on Android/Windows
+
+`MediaPickerOptions.SelectionLimit` is advisory. Always validate the count yourself:
+
+```csharp
+var options = new MediaPickerOptions { SelectionLimit = 5 };
 var results = await MediaPicker.Default.PickPhotosAsync(options);
-
-if (!results.Any())
-    return; // user cancelled
-
-foreach (var file in results)
+if (results.Count() > 5)
 {
-    using var stream = await file.OpenReadAsync();
-    // process each selected photo
+    // Warn user or take only the first 5
+    results = results.Take(5);
 }
 ```
 
-## Key rules
+### ⚠️ Android storage permissions split at API 33
 
-- Always call media picker methods on the **main/UI thread**.
-- Single-select cancellation returns **null**; multi-select returns an **empty list**.
-- Use `IsCaptureSupported` before calling capture methods.
-- Android/Windows may ignore `SelectionLimit` — validate result count yourself.
-- `OpenReadAsync()` gives a stream; dispose it when done.
-- Save files to `FileSystem.AppDataDirectory` for persistent app-local storage.
+- API ≤ 32: needs `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE`
+- API ≥ 33: needs `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` (broad storage permissions are ignored)
+- Use `android:maxSdkVersion="32"` on the old permissions to avoid Play Store warnings
+
+### ⚠️ iOS requires all four plist keys for full functionality
+
+Missing any one of `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`,
+`NSPhotoLibraryUsageDescription`, or `NSPhotoLibraryAddUsageDescription` causes
+a runtime crash when that feature is accessed.
+
+### ⚠️ Android requires `<queries>` for camera intents
+
+Without the `IMAGE_CAPTURE` query in `AndroidManifest.xml`, `CapturePhotoAsync`
+may fail silently on Android 11+ due to package visibility restrictions.
+
+## Decision Framework
+
+| Scenario | Method |
+|---|---|
+| User picks one photo | `PickPhotoAsync()` |
+| User picks multiple (.NET 10+) | `PickPhotosAsync()` with `SelectionLimit` |
+| App needs camera capture | Check `IsCaptureSupported` → `CapturePhotoAsync()` |
+| Save picked file permanently | Copy stream to `FileSystem.AppDataDirectory` |
+| Need photo metadata | Set `PreserveMetaData = true` in `MediaPickerOptions` |
+
+## Checklist
+
+- [ ] All picker calls run on the UI thread
+- [ ] Null/empty checks after every pick/capture call
+- [ ] `IsCaptureSupported` guard before capture methods
+- [ ] Streams disposed with `using`
+- [ ] Android manifest has both old and new storage permissions with `maxSdkVersion`
+- [ ] Android manifest has `<queries>` block for camera intent
+- [ ] iOS `Info.plist` has all four usage description keys
+- [ ] `SelectionLimit` validated in code, not trusted from platform
