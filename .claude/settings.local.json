@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:docs.anthropic.com)",
+      "Bash(gh auth status)",
+      "Bash(gh auth setup-git && git push)",
+      "Bash(git remote get-url origin)",
+      "Bash(unset GITHUB_TOKEN && git push)",
+      "Bash(claude --version)",
+      "Bash(do:*)",
+      "Bash(python3:*)",
+      "Bash(mkdir:*)",
+      "Bash(open:*)"
+    ]
+  },
+  "outputStyle": "default"
+}
