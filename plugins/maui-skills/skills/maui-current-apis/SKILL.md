@@ -109,8 +109,8 @@ Before using any API, ask yourself:
 | ❌ Deprecated / Removed | ✅ Use Instead | Notes |
 |--------------------------|----------------|-------|
 | `Device.RuntimePlatform` | `DeviceInfo.Platform` | The entire `Device` class is deprecated |
-| `Device.BeginInvokeOnMainThread()` | `MainThread.BeginInvokeOnMainThread()` | Use `Microsoft.Maui.ApplicationModel.MainThread` |
-| `Device.InvokeOnMainThreadAsync()` | `MainThread.InvokeOnMainThreadAsync()` | Same |
+| `Device.BeginInvokeOnMainThread()` | `Dispatcher.Dispatch()` | Use the view's or app's `Dispatcher` property |
+| `Device.InvokeOnMainThreadAsync()` | `Dispatcher.DispatchAsync()` | Same |
 | `Device.OpenUri()` | `Launcher.OpenAsync()` | Use `Microsoft.Maui.ApplicationModel.Launcher` |
 | `Device.StartTimer()` | `Dispatcher.StartTimer()` or `PeriodicTimer` | Use the dispatcher or standard .NET timer |
 | `DependencyService` | Constructor injection via `IServiceProvider` | Register services in `MauiProgram.cs` with `builder.Services` |

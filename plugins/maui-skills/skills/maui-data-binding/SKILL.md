@@ -40,23 +40,23 @@ Compiled bindings are **8–20× faster** than reflection-based bindings. Enable
 1. **Page root** — where you assign `BindingContext`.
 2. **DataTemplate** — which creates a new binding scope.
 
-Do **not** scatter `x:DataType` on child elements. Adding `x:DataType="x:Object"` on children to "escape" compiled bindings is an anti-pattern — it disables compile-time checking and reintroduces reflection.
+Do **not** scatter `x:DataType` on child elements. Adding `x:DataType="x:Object"` on children to "escape" compiled bindings is an anti-pattern — it disables compile-time checking and reintroduces reflection. To opt out for a single binding, use `x:DataType="{x:Null}"` on that element (see also: `maui-xaml-authoring` skill).
 
 ```xml
 <!-- ✅ Correct: x:DataType only where BindingContext is set -->
 <ContentPage x:DataType="vm:MainViewModel">
-    <StackLayout>
+    <VerticalStackLayout>
         <Label Text="{Binding Title}" />
         <Slider Value="{Binding Progress}" />
-    </StackLayout>
+    </VerticalStackLayout>
 </ContentPage>
 
 <!-- ❌ Wrong: x:DataType scattered on children -->
 <ContentPage x:DataType="vm:MainViewModel">
-    <StackLayout>
+    <VerticalStackLayout>
         <Label Text="{Binding Title}" />
         <Slider x:DataType="x:Object" Value="{Binding Progress}" />
-    </StackLayout>
+    </VerticalStackLayout>
 </ContentPage>
 ```
 
