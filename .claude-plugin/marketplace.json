@@ -12,7 +12,7 @@
       "name": "maui-skills",
       "source": "./plugins/maui-skills",
       "description": ".NET MAUI development skills covering controls, navigation, data, platform APIs, and more.",
-      "version": "1.1.0",
+      "version": "1.3.0",
       "author": {
         "name": "David Ortinau",
         "email": "daortin@microsoft.com"

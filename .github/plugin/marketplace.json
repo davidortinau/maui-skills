@@ -2,7 +2,7 @@
   "name": "maui-skills",
   "metadata": {
     "description": ".NET MAUI skills for GitHub Copilot and Claude Code",
-    "version": "1.2.0"
+    "version": "1.3.0"
   },
   "owner": {
     "name": "David Ortinau",
@@ -13,7 +13,7 @@
       "name": "maui-skills",
       "source": "plugins/maui-skills",
       "description": ".NET MAUI development skills covering controls, navigation, data, platform APIs, and more.",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "skills": [
         "./skills/maui-accessibility",
         "./skills/maui-animations",
@@ -49,6 +49,10 @@
         "./skills/maui-sqlite-database",
         "./skills/maui-theming",
         "./skills/maui-unit-testing",
+        "./skills/ux-desktop",
+        "./skills/ux-first-principles",
+        "./skills/ux-mobile",
+        "./skills/ux-tablet",
         "./skills/xamarin-android-migration",
         "./skills/xamarin-forms-migration",
         "./skills/xamarin-ios-migration"

@@ -1,6 +1,6 @@
 # .NET MAUI Skills
 
-A collection of 37 skills for .NET MAUI development and Xamarin migration, designed for use with GitHub Copilot CLI and Claude Code. Each skill provides focused, expert-level guidance on a specific area of .NET MAUI app development or migration from Xamarin.
+A collection of 41 skills for .NET MAUI development, UI/UX design reasoning, and Xamarin migration, designed for use with GitHub Copilot CLI and Claude Code. Each skill provides focused, expert-level guidance on a specific area of .NET MAUI app development, interface design, or migration from Xamarin.
 
 Skills are loaded on-demand when your prompt matches the skill's topic, injecting detailed guidance, code examples, and platform-specific notes into the AI's context.
 
@@ -42,6 +42,10 @@ Skills are loaded on-demand when your prompt matches the skill's topic, injectin
 | [maui-sqlite-database](plugins/maui-skills/skills/maui-sqlite-database/) | Add SQLite local database storage to .NET MAUI apps using sqlite-net-pcl. Use this skill when implementing local data persistence, offline storage, CRUD operations, or database access in MAUI applications. Covers Constants, data models with ORM attributes, async database service with lazy init, DI registration, WAL mode, and file management. Works with any UI pattern (XAML/MVVM, C# Markup, MauiReactor). |
 | [maui-theming](plugins/maui-skills/skills/maui-theming/) | Guide for theming .NET MAUI apps—light/dark mode support, AppThemeBinding, dynamic resources, ResourceDictionary theme switching, and system theme detection. |
 | [maui-unit-testing](plugins/maui-skills/skills/maui-unit-testing/) | xUnit testing guidance for .NET MAUI apps — ViewModel testing, mocking MAUI services, test project setup, code coverage, and on-device test runners. |
+| [ux-desktop](plugins/maui-skills/skills/ux-desktop/) | Medium-specific UX reasoning for desktop apps (mouse/trackpad plus keyboard, large screen, multi-window) — input precision, information density, hover, and keyboard operation. Composes with ux-first-principles. |
+| [ux-first-principles](plugins/maui-skills/skills/ux-first-principles/) | Foundational UI/UX reasoning applied before and while generating UI — visual hierarchy, cognitive load, Gestalt grouping, usability heuristics, and accessibility. Decides what and why, not how it looks. |
+| [ux-mobile](plugins/maui-skills/skills/ux-mobile/) | Medium-specific UX reasoning for phone apps — touch input, small screen, one-handed use, thumb reach, and single-task focus. Composes with ux-first-principles. |
+| [ux-tablet](plugins/maui-skills/skills/ux-tablet/) | Medium-specific UX reasoning for tablets, the touch-first large-screen hybrid — multi-pane and split-view layout, two-handed reach, and intermittent pointer/keyboard. Composes with ux-first-principles. |
 | [xamarin-android-migration](plugins/maui-skills/skills/xamarin-android-migration/) | Guide for migrating Xamarin.Android native apps to .NET for Android. Covers SDK-style project conversion, target framework monikers, MSBuild property changes, AndroidManifest.xml updates, NuGet dependency compatibility, Android binding library migration, and platform-specific gotchas. |
 | [xamarin-forms-migration](plugins/maui-skills/skills/xamarin-forms-migration/) | Guide for migrating Xamarin.Forms apps to .NET MAUI. Covers project structure decisions, SDK-style project conversion, namespace renames, layout behavior changes, renderer-to-handler migration, effects-to-behaviors redesign, Xamarin.Essentials namespace mapping, NuGet dependency compatibility, and common troubleshooting. |
 | [xamarin-ios-migration](plugins/maui-skills/skills/xamarin-ios-migration/) | Guide for migrating Xamarin.iOS, Xamarin.Mac, and Xamarin.tvOS native apps to .NET for iOS, .NET for macOS, and .NET for tvOS. Covers SDK-style project conversion, target framework monikers, MSBuild property changes, Info.plist updates, iOS binding library migration, and code signing changes. |
@@ -62,7 +66,7 @@ Individual skills become available automatically based on your prompts.
 
 ### Claude Code
 
-Install all 37 skills via the plugin marketplace:
+Install all 41 skills via the plugin marketplace:
 
 ```bash
 /plugin marketplace add davidortinau/maui-skills
@@ -80,8 +84,9 @@ Each skill is a self-contained directory with a `SKILL.md` file using standard Y
 Every skill follows the same structure:
 
 ```
-maui-<topic>/
+<topic>/
 ├── SKILL.md              # Skill definition with YAML frontmatter
+├── references/           # Optional deep-dive docs loaded on demand
 └── scripts/              # Optional helper scripts
 ```
 
@@ -107,10 +112,12 @@ Each skill has been tested with a standalone .NET MAUI project that implements t
 
 **Test suite:** [davidortinau/maui-skills-tests](https://github.com/davidortinau/maui-skills-tests)
 
-All 37 skills build successfully for Mac Catalyst. Each test includes:
+All 37 code-generating skills build successfully for Mac Catalyst. Each test includes:
 - Implemented skill code
 - `REPORT.md` with validation results
 - Manual runtime verification steps
+
+The four `ux-*` reasoning skills produce design decisions rather than code, so they are exercised by the trigger prompts in [`tests/prompts.yaml`](tests/prompts.yaml) instead of a build.
 
 ## License
 

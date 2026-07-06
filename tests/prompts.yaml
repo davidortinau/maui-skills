@@ -1122,3 +1122,75 @@ skills:
     notes: |
       iOS migration is generally smoother than Android.
       Verify entitlements file path is correct after project restructuring.
+
+  # ============================================================================
+  # UX REASONING (design-time skills, not code generators)
+  # ============================================================================
+  ux-first-principles:
+    prompt: "Design a screen for browsing a product catalog. What layout and hierarchy should it use?"
+    alternate_prompts:
+      - "Lay out this dashboard so the most important number stands out"
+      - "Is this UI any good? Help me reduce clutter"
+      - "Structure this signup form to lower cognitive load"
+    trigger_check: |
+      Copilot reasons about visual hierarchy, cognitive load, Gestalt grouping,
+      usability heuristics, or accessibility BEFORE picking colors/fonts
+    build_check: not applicable (reasoning skill, produces design decisions not code)
+    runtime_check: not applicable
+    success_criteria:
+      - Decisions are justified by named principles (hierarchy, grouping, heuristics)
+      - Separates WHAT/WHY (this skill) from HOW-it-looks (styling/execution)
+      - Does not jump straight to color/font/spacing choices
+    external_deps: none
+    notes: Reasoning skill. Composes with the medium skills (ux-desktop/tablet/mobile).
+
+  ux-desktop:
+    prompt: "What should the layout be for a desktop app dashboard with dense data?"
+    alternate_prompts:
+      - "Design a desktop app screen for a multi-window editor"
+      - "How should hover and keyboard operation work on this desktop view?"
+    trigger_check: |
+      Copilot accounts for pointer precision, information density, hover,
+      multi-window/resize, and keyboard operation; defers invariants to ux-first-principles
+    build_check: not applicable (reasoning skill)
+    runtime_check: not applicable
+    success_criteria:
+      - Reasoning is specific to pointer+keyboard, large screen, multi-window
+      - Defers universal principles to ux-first-principles
+      - Does not pick colors, fonts, or platform chrome
+    external_deps: none
+    notes: Reasoning skill. Read alongside ux-first-principles.
+
+  ux-mobile:
+    prompt: "What should the navigation be for a phone app used one-handed?"
+    alternate_prompts:
+      - "Design a mobile screen for a single-task flow"
+      - "Size these touch targets for thumb reach"
+    trigger_check: |
+      Copilot accounts for touch target size, no hover, thumb reach, small screen,
+      single-task focus; defers invariants to ux-first-principles
+    build_check: not applicable (reasoning skill)
+    runtime_check: not applicable
+    success_criteria:
+      - Reasoning is specific to touch, small screen, one-handed use
+      - Defers universal principles to ux-first-principles
+      - Does not pick colors, fonts, or platform chrome
+    external_deps: none
+    notes: Reasoning skill. Read alongside ux-first-principles.
+
+  ux-tablet:
+    prompt: "Should this iPad screen be one pane or two, and why?"
+    alternate_prompts:
+      - "Design a tablet app that works in split-view"
+      - "Lay out this large touch screen for two-handed use"
+    trigger_check: |
+      Copilot reasons about multi-pane/split-view, large touch density, two-handed reach,
+      and intermittent pointer/keyboard, borrowing from mobile and desktop as appropriate
+    build_check: not applicable (reasoning skill)
+    runtime_check: not applicable
+    success_criteria:
+      - Handles the hybrid medium (touch-first but large, sometimes pointer/keyboard)
+      - Decides multi-pane vs single-pane with a stated reason
+      - Defers universal principles to ux-first-principles
+    external_deps: none
+    notes: Reasoning skill. The trickiest medium; inherits from mobile and desktop.
